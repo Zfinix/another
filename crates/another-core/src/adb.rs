@@ -349,8 +349,16 @@ pub async fn mdns_services() -> Result<Vec<MdnsService>> {
     Ok(parse_mdns_services(&run_adb_text(&["mdns", "services"]).await?))
 }
 
+/// The notification list section of `dumpsys notification`, cut down on the phone to the lines
+/// `parse_dumpsys` reads. The whole dump is hundreds of KB of channel settings and history, which
+/// takes seconds to arrive over Wi-Fi or a tailnet; this is a few KB. `|| true` keeps an empty list
+/// from failing, since grep exits with an error when nothing matches.
+const NOTIFICATION_LIST_COMMAND: &str = "dumpsys notification --noredact \
+     | sed -n '/^  Notification List:/,/^  [A-Z][A-Za-z ]*:$/p' \
+     | grep -E 'NotificationRecord\\(|^ *flags=|android\\.(title|text|bigText)=|mCreationTimeMs=' || true";
+
 pub async fn notifications(serial: &str) -> Result<Vec<crate::notifications::PhoneNotification>> {
-    let output = run_adb_text(&["-s", serial, "shell", "dumpsys", "notification", "--noredact"]).await?;
+    let output = shell_text(serial, NOTIFICATION_LIST_COMMAND).await?;
     Ok(crate::notifications::parse_dumpsys(&output))
 }
 

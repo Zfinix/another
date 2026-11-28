@@ -64,6 +64,11 @@ pub fn parse_dumpsys(output: &str) -> Vec<PhoneNotification> {
             record.title = value;
         } else if let Some(value) = extra(trimmed, "android.text=") {
             record.text = value;
+        } else if let Some(value) = extra(trimmed, "android.bigText=") {
+            // Chat and email apps often leave text empty and put the message in bigText.
+            if record.text.is_empty() {
+                record.text = value;
+            }
         } else if let Some(value) = trimmed.strip_prefix("mCreationTimeMs=") {
             record.posted_ms = value.trim().parse().unwrap_or(0);
         }
@@ -108,6 +113,21 @@ mod tests {
                 android.title=String (Your sign-in code)
       mCreationTimeMs=1795766264084
 ";
+
+    #[test]
+    fn falls_back_to_big_text_when_text_is_empty() {
+        let sample = "\
+    NotificationRecord(0x1: pkg=com.example.chat user=UserHandle{0} id=1 tag=null importance=4 key=0|com.example.chat|1|null|10300: Notification(channel=msg flags=AUTO_CANCEL))
+      flags=AUTO_CANCEL
+                android.bigText=String (See you at eight)
+                android.title=String (Ada)
+                android.text=null
+      mCreationTimeMs=1795766269000
+";
+        let parsed = parse_dumpsys(sample);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].text, "See you at eight");
+    }
 
     #[test]
     fn parse_dumpsys_skips_ongoing_and_system_records() {

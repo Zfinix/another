@@ -12,7 +12,8 @@ export interface PhoneNotification {
 }
 
 const POLL_MS = 4000;
-const MIRRORING_POLL_MS = 30000;
+/** Slower while mirroring so the check competes less with the video encoder on the phone. */
+const MIRRORING_POLL_MS = 8000;
 const CODE_PATTERN = /(?:code|otp|pin|passcode|verification|verify|sign-in|login)/i;
 const CODE_DIGITS = /\b(\d{4,8})\b/;
 
@@ -160,11 +161,17 @@ export function useNotifications({ serial, deviceName, mirroring }: Options) {
       } catch { }
     };
 
-    if (!mirroring) poll();
-    const timer = setInterval(poll, mirroring ? MIRRORING_POLL_MS : POLL_MS);
+    // Each check waits for the last one: over Wi-Fi a check can take longer than the interval,
+    // and overlapping checks finish out of order.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const interval = mirroring ? MIRRORING_POLL_MS : POLL_MS;
+    const next = () => {
+      if (!stopped) timer = setTimeout(() => { poll().then(next); }, interval);
+    };
+    poll().then(next);
     return () => {
       stopped = true;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [serial, mirroring]);
 
