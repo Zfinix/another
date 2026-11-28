@@ -94,14 +94,28 @@ export function AgentsView({ showToast }: { showToast: ShowToast }) {
     invoke<string | null>("cli_status").then(setCliPath).catch(() => setCliPath(null));
   }, [check]);
 
+  const addToPath = async (dir: string) => {
+    try {
+      const profile = await invoke<string>("add_cli_to_path", { dir });
+      showToast(`Added to ${profile.replace(/^\/Users\/[^/]+/, "~")}`, "success", { detail: "Open a new Terminal window and run another status" });
+    } catch (e) {
+      showToast("Could not add it to your PATH", "error", { detail: `${e}` });
+    }
+  };
+
   const installCli = async () => {
     setInstalling(true);
     try {
       const installed = await invoke<{ path: string; dir: string; on_path: boolean }>("install_cli");
       setCliPath(installed.path);
-      showToast("The another command is installed", "success", {
-        detail: installed.on_path ? "Open a new Terminal window and run another status" : `Add ${installed.dir} to your PATH, then open a new Terminal window`,
-      });
+      if (installed.on_path) {
+        showToast("The another command is installed", "success", { detail: "Open a new Terminal window and run another status" });
+      } else {
+        showToast("The another command is installed", "success", {
+          detail: `Your Terminal does not look in ${installed.dir.replace(/^\/Users\/[^/]+/, "~")} yet`,
+          action: { label: "Add to PATH", run: () => { addToPath(installed.dir); } },
+        });
+      }
     } catch (e) {
       if (`${e}` !== "Cancelled") showToast("Could not install the another command", "error", { detail: `${e}` });
     } finally {

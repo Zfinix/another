@@ -1193,19 +1193,37 @@ pub async fn device_facts(serial: String) -> Result<adb::DeviceFacts, String> {
 const CLI_NAME: &str = "another-cli";
 const CLI_COMMAND: &str = "another";
 
-/// The folder on the PATH that `another` goes into. Windows has none the app can write to.
-fn cli_install_dir() -> Option<PathBuf> {
+/// Folders `another` can go into without an administrator password, best first. On macOS the
+/// usual PATH folders come first when this user can write to them, as with Homebrew.
+fn cli_install_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
     if cfg!(target_os = "macos") {
-        Some(PathBuf::from("/usr/local/bin"))
-    } else if cfg!(unix) {
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("bin"))
-    } else {
-        None
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
     }
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(home).join(".local").join("bin"));
+    }
+    dirs
+}
+
+/// The folder in the home directory, created when needed. The others are only used if they exist.
+fn is_home_dir(dir: &std::path::Path) -> bool {
+    std::env::var_os("HOME").is_some_and(|home| dir.starts_with(home))
+}
+
+fn writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(".another-write-test");
+    let ok = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }
 
 fn cli_link() -> Option<PathBuf> {
-    cli_install_dir().map(|dir| dir.join(CLI_COMMAND))
+    cli_install_dirs()
+        .into_iter()
+        .map(|dir| dir.join(CLI_COMMAND))
+        .find(|link| link.exists() && link_is_ours(link))
 }
 
 /// True when the `another` link on the PATH points at a copy of this app's CLI.
@@ -1231,8 +1249,7 @@ fn bundled_cli() -> Result<PathBuf, String> {
 /// Where the `another` command is installed on the PATH, if this app installed it.
 #[tauri::command]
 pub async fn cli_status() -> Option<String> {
-    let link = cli_link()?;
-    (link.exists() && link_is_ours(&link)).then(|| link.to_string_lossy().into_owned())
+    cli_link().map(|link| link.to_string_lossy().into_owned())
 }
 
 /// Where `install_cli` put the `another` command, and whether that folder is on the PATH.
@@ -1243,9 +1260,26 @@ pub struct CliInstall {
     pub on_path: bool,
 }
 
+const SHELL_PATH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the user's Terminal finds commands in `dir`. Apps opened from Finder get a minimal
+/// PATH, so the PATH comes from the user's own login shell.
 #[cfg(unix)]
-fn on_path(dir: &std::path::Path) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|p| p == dir))
+async fn on_path(dir: &std::path::Path) -> bool {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
+    let output = tokio::time::timeout(
+        SHELL_PATH_TIMEOUT,
+        tokio::process::Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]).output(),
+    )
+    .await;
+    let shell_path = match output {
+        Ok(Ok(output)) => String::from_utf8_lossy(&output.stdout).lines().last().unwrap_or_default().to_string(),
+        _ => String::new(),
+    };
+    let inherited = std::env::var("PATH").unwrap_or_default();
+    std::env::split_paths(&shell_path)
+        .chain(std::env::split_paths(&inherited))
+        .any(|p| p == dir)
 }
 
 /// An AppImage runs from a mount that goes away when the app quits, so its CLI is copied somewhere
@@ -1263,62 +1297,73 @@ fn stable_cli(source: PathBuf) -> Result<PathBuf, String> {
     Ok(copy)
 }
 
-/// Links the bundled CLI onto the PATH as `another`. On macOS that is /usr/local/bin, asking for
-/// an administrator password only when the folder is not writable. Elsewhere it is ~/.local/bin.
+/// Links the bundled CLI as `another` into the first folder this user can write to, so it never
+/// needs an administrator password. A folder that already holds a different `another` is skipped.
 #[cfg(unix)]
 #[tauri::command]
 pub async fn install_cli() -> Result<CliInstall, String> {
     let source = stable_cli(bundled_cli()?)?;
-    let dir = cli_install_dir().ok_or("Could not find your home folder")?;
+    let dir = cli_link()
+        .and_then(|link| link.parent().map(PathBuf::from))
+        .or_else(|| {
+            cli_install_dirs().into_iter().find(|dir| {
+                let link = dir.join(CLI_COMMAND);
+                let free = link.symlink_metadata().is_err() || link_is_ours(&link);
+                let usable = if is_home_dir(dir) { std::fs::create_dir_all(dir).is_ok() } else { dir.is_dir() };
+                free && usable && writable(dir)
+            })
+        })
+        .ok_or("Could not find a folder for the another command")?;
     let link = dir.join(CLI_COMMAND);
-    if link.symlink_metadata().is_ok() && !link_is_ours(&link) {
-        return Err(format!("{} already has a different command named {}", dir.display(), CLI_COMMAND));
+    if link.symlink_metadata().is_ok() {
+        std::fs::remove_file(&link).map_err(|e| e.to_string())?;
     }
-    let direct = (|| -> std::io::Result<()> {
-        std::fs::create_dir_all(&dir)?;
-        if link.symlink_metadata().is_ok() {
-            std::fs::remove_file(&link)?;
-        }
-        std::os::unix::fs::symlink(&source, &link)
-    })();
-    let installed = CliInstall {
+    std::os::unix::fs::symlink(&source, &link).map_err(|e| e.to_string())?;
+    Ok(CliInstall {
         path: link.to_string_lossy().into_owned(),
         dir: dir.to_string_lossy().into_owned(),
-        on_path: cfg!(target_os = "macos") || on_path(&dir),
-    };
-    match direct {
-        Ok(()) => Ok(installed),
-        #[cfg(target_os = "macos")]
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            let quote = |p: &std::path::Path| p.to_string_lossy().replace('\'', "'\\''");
-            let shell = format!(
-                "mkdir -p '{dir}' && ln -sf '{src}' '{dst}'",
-                dir = quote(&dir),
-                src = quote(&source),
-                dst = quote(&link),
-            );
-            let script = format!(
-                "do shell script \"{}\" with prompt \"Another wants to add the another command to your Terminal.\" with administrator privileges",
-                shell.replace('\\', "\\\\").replace('"', "\\\"")
-            );
-            let output = tokio::process::Command::new("osascript")
-                .args(["-e", &script])
-                .output()
-                .await
-                .map_err(|e| e.to_string())?;
-            if output.status.success() {
-                Ok(installed)
-            } else {
-                let message = String::from_utf8_lossy(&output.stderr);
-                if message.contains("-128") {
-                    Err("Cancelled".to_string())
-                } else {
-                    Err(message.trim().to_string())
-                }
-            }
-        }
-        Err(e) => Err(e.to_string()),
+        on_path: on_path(&dir).await,
+    })
+}
+
+const PATH_MARKER: &str = "# Added by Another, for the another command";
+
+/// The startup file the user's login shell reads, for the shells that read one.
+#[cfg(unix)]
+fn shell_profile() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    if shell.ends_with("/zsh") {
+        Some(home.join(".zprofile"))
+    } else if shell.ends_with("/bash") {
+        Some(home.join(if cfg!(target_os = "macos") { ".bash_profile" } else { ".profile" }))
+    } else {
+        None
     }
+}
+
+/// Adds `dir` to the PATH in the user's shell profile. Only runs when the user asks for it.
+#[cfg(unix)]
+#[tauri::command]
+pub async fn add_cli_to_path(dir: String) -> Result<String, String> {
+    let dir = PathBuf::from(dir);
+    if !is_home_dir(&dir) {
+        return Err("Only a folder in your home folder can be added to your PATH".to_string());
+    }
+    let profile = shell_profile().ok_or_else(|| format!("Add {} to your PATH in your shell's settings", dir.display()))?;
+    let existing = std::fs::read_to_string(&profile).unwrap_or_default();
+    if !existing.contains(PATH_MARKER) {
+        let line = format!("\n{}\nexport PATH=\"{}:$PATH\"\n", PATH_MARKER, dir.display());
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&profile).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut file, line.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    Ok(profile.to_string_lossy().into_owned())
+}
+
+#[cfg(not(unix))]
+#[tauri::command]
+pub async fn add_cli_to_path(_dir: String) -> Result<String, String> {
+    Err("Add the folder that holds another-cli to your PATH".to_string())
 }
 
 #[cfg(not(unix))]
