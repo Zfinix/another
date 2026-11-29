@@ -13,7 +13,7 @@
 
 Mirror and control your Android phones from your Mac. AI agents can drive them through a built-in MCP server, and scripts through the `another` command. Free and open source, built with Tauri and Rust.
 
-![Another](shot.png)
+![Another](shot.jpg)
 
 ## Download
 
