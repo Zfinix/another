@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Another"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "another-core",
  "another-mcp",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "another-cli"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "another-core",
  "anyhow",
