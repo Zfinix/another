@@ -299,6 +299,7 @@ pub fn run() {
             commands::delete_file,
             commands::cli_status,
             commands::install_cli,
+            commands::add_cli_to_path,
             commands::device_info,
             commands::device_facts,
             commands::open_mirror,
