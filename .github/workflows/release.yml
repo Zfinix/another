@@ -141,7 +141,7 @@ jobs:
           releaseBody: ${{ needs.release-notes.outputs.notes }}
           releaseDraft: false
           prerelease: false
-          updaterJsonKeepUniversal: true
+          uploadUpdaterJson: false
 
       - name: Publish AppImage zsync
         env:
@@ -223,7 +223,7 @@ jobs:
           releaseBody: ${{ needs.release-notes.outputs.notes }}
           releaseDraft: false
           prerelease: false
-          updaterJsonKeepUniversal: true
+          uploadUpdaterJson: false
           args: --target ${{ matrix.arch }}
 
   build-windows:
@@ -270,4 +270,19 @@ jobs:
           releaseBody: ${{ needs.release-notes.outputs.notes }}
           releaseDraft: false
           prerelease: false
-          updaterJsonKeepUniversal: true
+          uploadUpdaterJson: false
+
+  # The build jobs ran in parallel and each merged its platforms into latest.json, so they could
+  # overwrite each other's entries. latest.json is written once here instead, from the signatures
+  # every build uploaded, even when one build failed after uploading.
+  updater-json:
+    needs: [release-notes, build-linux, build-macos, build-windows]
+    if: ${{ always() && needs.release-notes.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/updater_json.py "${{ needs.release-notes.outputs.tag }}"
