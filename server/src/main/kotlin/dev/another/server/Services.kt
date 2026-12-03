@@ -1,6 +1,7 @@
 package dev.another.server
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Intent
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -254,6 +255,29 @@ object Activities {
         } catch (e: Throwable) {
             Ln.e("Could not stop package", e)
         }
+    }
+}
+
+/** The system clipboard. Typing goes through it for characters the virtual keyboard has no key for, such as ą or emoji. */
+@SuppressLint("PrivateApi,DiscouragedPrivateApi")
+object Clipboard {
+    private val manager: Any by lazy { Services.get("clipboard", "android.content.IClipboard") }
+
+    fun set(text: String): Boolean = try {
+        val clip = ClipData.newPlainText(null, text)
+        val method = manager.javaClass.methods.first { it.name == "setPrimaryClip" }
+        // Android added the user id, then an attribution tag, then a device id to this call.
+        val args: Array<Any?> = when (method.parameterTypes.size) {
+            2 -> arrayOf(clip, FakeContext.PACKAGE_NAME)
+            3 -> arrayOf(clip, FakeContext.PACKAGE_NAME, 0)
+            4 -> arrayOf(clip, FakeContext.PACKAGE_NAME, null, 0)
+            else -> arrayOf(clip, FakeContext.PACKAGE_NAME, null, 0, 0)
+        }
+        method.invoke(manager, *args)
+        true
+    } catch (e: Exception) {
+        Ln.e("Could not set the clipboard", e)
+        false
     }
 }
 

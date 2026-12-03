@@ -84,8 +84,9 @@ class Controller(stream: InputStream) {
             TYPE_GET_CLIPBOARD, TYPE_SET_SCREEN_POWER_MODE -> input.readUnsignedByte()
             TYPE_SET_CLIPBOARD -> {
                 input.readLong()
-                input.readUnsignedByte()
-                input.skipBytes(input.readInt())
+                val paste = input.readUnsignedByte() != 0
+                val bytes = ByteArray(input.readInt()).also { input.readFully(it) }
+                if (Clipboard.set(String(bytes, Charsets.UTF_8)) && paste) pasteClipboard()
             }
             TYPE_EXPAND_NOTIFICATION_PANEL, TYPE_EXPAND_SETTINGS_PANEL, TYPE_COLLAPSE_PANELS,
             TYPE_OPEN_HARD_KEYBOARD_SETTINGS -> Ln.d("Ignoring control message $type")
@@ -116,6 +117,11 @@ class Controller(stream: InputStream) {
             now, now, action, keycode, repeat, metaState, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
         )
         return Input.inject(event)
+    }
+
+    private fun pasteClipboard() {
+        injectKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_PASTE, 0, 0)
+        injectKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_PASTE, 0, 0)
     }
 
     private fun injectText(text: String) {

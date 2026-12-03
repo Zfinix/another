@@ -735,7 +735,9 @@ export function useConnection(opts: UseConnectionOptions) {
     if (!connectedDevice) return;
     if (composingRef.current || e.key === "Dead") return;
     e.preventDefault();
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+    // AltGr, which types ą, ł or € on Windows, reports Ctrl as held, so it must not count as a shortcut.
+    const shortcut = (e.ctrlKey || e.metaKey) && !e.getModifierState("AltGraph");
+    if (e.key.length === 1 && !shortcut) {
       opts.onRecordEvent?.({ type: "text", text: e.key });
       try { await invoke("send_text", { text: e.key }); } catch { }
     } else {
