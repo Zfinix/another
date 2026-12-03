@@ -16,6 +16,10 @@ const VIDEO_KIND_CONFIG = 0;
 const VIDEO_KIND_KEY = 1;
 const VIDEO_HEADER_LEN = 25;
 const MAX_TRACKED_DECODES = 300;
+/** How long a hardware decoder may go without a picture before software decoding takes over. */
+const SOFTWARE_FALLBACK_MS = 4000;
+const NO_DECODER = "This computer's web view cannot decode video. Update the operating system and try again";
+const NO_H264_DECODER = "This computer cannot decode H.264 video. On Linux, install GStreamer's libav plugin (gstreamer1.0-libav) and try again";
 const RECORD_FPS = 30;
 const RECORDING_FORMATS = [
   { mime: "video/webm;codecs=vp9", ext: "webm" },
@@ -353,15 +357,40 @@ export function useConnection(opts: UseConnectionOptions) {
         cleanupDecoder();
         setStreamConfigured(true);
         codecRef.current = codec;
-        const config: VideoDecoderConfig = {
+        if (typeof VideoDecoder === "undefined") {
+          setFailure(NO_DECODER);
+          return;
+        }
+        const hardware: VideoDecoderConfig = {
           codec,
           description: descBytes,
           hardwareAcceleration: "prefer-hardware",
           ...(lowLatency ? { optimizeForLatency: true } : {}),
         };
+        const software: VideoDecoderConfig = { ...hardware, hardwareAcceleration: "prefer-software" };
+        let config = hardware;
+        let decodedAny = false;
+
+        // Some hardware decoders accept a phone's stream but never output a picture, or keep
+        // failing on it, leaving a black screen while taps still work. Software decoding plays it.
+        const switchToSoftware = () => {
+          if (config === software || gen !== connectionGen.current) return false;
+          console.warn("Hardware decoding produced no picture, switching to software decoding");
+          config = software;
+          const previous = decoderRef.current;
+          if (previous && previous.state !== "closed") previous.close();
+          const decoder = createDecoder();
+          decoder.configure(config);
+          decoderRef.current = decoder;
+          awaitingKeyFrame.current = true;
+          if (anotherServer) invoke("request_key_frame").catch(() => { });
+          return true;
+        };
+
         const createDecoder = (): VideoDecoder => {
           const decoder: VideoDecoder = new VideoDecoder({
             output: (frame: VideoFrame) => {
+              decodedAny = true;
               opts.onFrameReceived?.();
               const counters = perfCounters.current;
               counters.decoded++;
@@ -416,6 +445,7 @@ export function useConnection(opts: UseConnectionOptions) {
             error: (e: DOMException) => {
               console.error("Decoder error:", e);
               if (gen !== connectionGen.current) return;
+              if (!decodedAny && switchToSoftware()) return;
               decoderRef.current = null;
               awaitingKeyFrame.current = true;
               if (anotherServer) invoke("request_key_frame").catch(() => { });
@@ -426,19 +456,26 @@ export function useConnection(opts: UseConnectionOptions) {
           });
           return decoder;
         };
-        VideoDecoder.isConfigSupported(config).then((result) => {
-          if (gen !== connectionGen.current) return;
-          if (!result.supported) {
-            opts.onCodecFallback?.("h264");
-            return;
+        (async () => {
+          if (!(await VideoDecoder.isConfigSupported(hardware)).supported) {
+            if (!(await VideoDecoder.isConfigSupported(software)).supported) {
+              if (gen !== connectionGen.current) return;
+              // H.265 falls back to H.264; with no H.264 decoder either, a reconnect would loop.
+              if (codec.startsWith("avc1")) setFailure(NO_H264_DECODER);
+              else opts.onCodecFallback?.("h264");
+              return;
+            }
+            config = software;
           }
+          if (gen !== connectionGen.current) return;
           const decoder = createDecoder();
           decoder.configure(config);
           decoderRef.current = decoder;
           const queued = pendingPackets.current;
           pendingPackets.current = [];
           for (const chunk of queued) feedChunk(chunk);
-        });
+          setTimeout(() => { if (!decodedAny && decoderRef.current) switchToSoftware(); }, SOFTWARE_FALLBACK_MS);
+        })().catch((e) => console.error("Could not set up the video decoder:", e));
       };
 
       const handlePacket = (key: boolean, timestamp: number, recvMs: number, captureMs: number | null, data: Uint8Array) => {
