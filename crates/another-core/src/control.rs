@@ -10,6 +10,7 @@ const MSG_TYPE_INJECT_TOUCH: u8 = 2;
 const MSG_TYPE_INJECT_SCROLL: u8 = 3;
 #[allow(dead_code)]
 const MSG_TYPE_BACK_OR_SCREEN_ON: u8 = 4;
+const MSG_TYPE_SET_CLIPBOARD: u8 = 9;
 const MSG_TYPE_ROTATE_DEVICE: u8 = 11;
 const MSG_TYPE_SET_VIDEO_BIT_RATE: u8 = 100;
 const MSG_TYPE_REQUEST_KEY_FRAME: u8 = 101;
@@ -85,6 +86,33 @@ pub async fn inject_keycode(
     Ok(())
 }
 
+/// Types text on the phone. Key events only exist for the characters on Android's virtual keyboard,
+/// so text with anything else, such as ą, é or emoji, is put on the phone's clipboard and pasted.
+pub async fn type_text(socket: &Mutex<DeviceStream>, text: &str) -> Result<()> {
+    if text.is_ascii() {
+        inject_text(socket, text).await
+    } else {
+        set_clipboard(socket, text, true).await
+    }
+}
+
+/// Sets the phone's clipboard, and pastes it into the focused field when `paste` is set.
+pub async fn set_clipboard(socket: &Mutex<DeviceStream>, text: &str, paste: bool) -> Result<()> {
+    socket.lock().await.write_all(&set_clipboard_message(text, paste)).await?;
+    Ok(())
+}
+
+fn set_clipboard_message(text: &str, paste: bool) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut buf = Vec::with_capacity(14 + bytes.len());
+    buf.push(MSG_TYPE_SET_CLIPBOARD);
+    buf.extend_from_slice(&0u64.to_be_bytes());
+    buf.push(u8::from(paste));
+    buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    buf.extend_from_slice(bytes);
+    buf
+}
+
 pub async fn inject_text(socket: &Mutex<DeviceStream>, text: &str) -> Result<()> {
     let bytes = text.as_bytes();
     let mut buf: Vec<u8> = Vec::with_capacity(5 + bytes.len());
@@ -152,4 +180,19 @@ pub async fn inject_scroll(
     let mut stream = socket.lock().await;
     stream.write_all(&buf).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set_clipboard_message;
+
+    #[test]
+    fn set_clipboard_matches_the_scrcpy_layout() {
+        let message = set_clipboard_message("zażółć", true);
+        assert_eq!(message[0], 9);
+        assert_eq!(&message[1..9], &[0; 8]);
+        assert_eq!(message[9], 1);
+        assert_eq!(u32::from_be_bytes(message[10..14].try_into().unwrap()), "zażółć".len() as u32);
+        assert_eq!(&message[14..], "zażółć".as_bytes());
+    }
 }

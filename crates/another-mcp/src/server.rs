@@ -375,7 +375,7 @@ impl AnotherMcp {
                 Some(s) => s,
                 None => return "No device connected".to_string(),
             };
-            if let Err(e) = control::inject_text(&session.control_socket, &params.text).await {
+            if let Err(e) = control::type_text(&session.control_socket, &params.text).await {
                 return format!("Error: {}", e);
             }
         }

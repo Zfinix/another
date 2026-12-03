@@ -284,7 +284,7 @@ pub async fn send_key(
 pub async fn send_text(window: WebviewWindow, text: String, state: State<'_, AppState>) -> Result<(), String> {
     let sessions = state.sessions.lock().await;
     let session = sessions.get(window.label()).ok_or("Not connected")?;
-    control::inject_text(&session.control_socket, &text)
+    control::type_text(&session.control_socket, &text)
         .await
         .map_err(|e| e.to_string())
 }

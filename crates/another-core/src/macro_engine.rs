@@ -95,7 +95,7 @@ pub async fn play_events(
                 .await?;
             }
             MacroEvent::Text { text } => {
-                control::inject_text(socket, text).await?;
+                control::type_text(socket, text).await?;
             }
             MacroEvent::Key { keycode, action } => {
                 control::inject_keycode(socket, action, *keycode, 0, 0).await?;
