@@ -167,6 +167,27 @@ jobs:
           fi
           gh release upload "$TAG" "$APPIMAGE.zsync" --clobber
 
+      # A plain archive of the AppImage's contents, run with ./Another/AppRun. It needs no FUSE,
+      # squashfs support or AppImageLauncher, which older launchers fail on.
+      - name: Publish a portable tar.gz
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.release-notes.outputs.tag }}"
+          VERSION=$(jq -r .version src-tauri/tauri.conf.json)
+          PRODUCT=$(jq -r .productName src-tauri/tauri.conf.json)
+          APPIMAGE=$(ls src-tauri/target/release/bundle/appimage/*.AppImage /tmp/appimage/*.AppImage 2>/dev/null | head -1)
+          WORK=$(mktemp -d)
+          cp "$APPIMAGE" "$WORK/app.AppImage"
+          chmod +x "$WORK/app.AppImage"
+          (cd "$WORK" && ./app.AppImage --appimage-extract >/dev/null)
+          mv "$WORK/squashfs-root" "$WORK/$PRODUCT"
+          ARCHIVE="${PRODUCT}_${VERSION}_amd64.tar.gz"
+          tar -C "$WORK" -czf "$ARCHIVE" "$PRODUCT"
+          gh release upload "$TAG" "$ARCHIVE" --clobber
+
   build-macos:
     needs: release-notes
     if: >-
