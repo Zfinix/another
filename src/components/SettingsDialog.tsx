@@ -267,6 +267,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             <Section label="If something goes wrong">
               <ValueRow label="The phone is not listed" value="Replug it and tap Allow" />
               <ValueRow label="Pairing does not finish" value="Use the same Wi-Fi on both" />
+              <ValueRow label="Taps do nothing on a Xiaomi phone" value="Turn on USB debugging (Security settings)" />
               <ValueRow label="The video stutters" value="Turn on adaptive quality" accent onClick={() => onPaneChange("stream")} />
             </Section>
             <Section label="More">
