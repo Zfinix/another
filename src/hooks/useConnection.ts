@@ -181,6 +181,7 @@ export function useConnection(opts: UseConnectionOptions) {
   nativeVideoRef.current = !!opts.nativeVideo;
   const networkStreamRef = useRef(opts.networkStream !== false);
   networkStreamRef.current = opts.networkStream !== false;
+  const nativeVideoFailed = useRef(false);
   const [nativeActive, setNativeActive] = useState(false);
   const nativeActiveRef = useRef(false);
   nativeActiveRef.current = nativeActive;
@@ -522,6 +523,10 @@ export function useConnection(opts: UseConnectionOptions) {
           handleRecordConfig(msg.data.codec, b64ToBytes(msg.data.description));
         } else if (msg.event === "record_packet") {
           feedRecordPacket(msg.data.key, msg.data.timestamp, b64ToBytes(msg.data.data));
+        } else if (msg.event === "native_failed") {
+          nativeVideoFailed.current = true;
+          isReconnecting.current = true;
+          reconnectRef.current?.(device, s);
         } else if (msg.event === "native_size") {
           const canvas = canvasRef.current;
           if (canvas) resizeToFrame(canvas, msg.data.width, msg.data.height);
@@ -573,7 +578,7 @@ export function useConnection(opts: UseConnectionOptions) {
           low_latency: lowLatency,
           encoder_tuning: encoderTuningRef.current,
           another_server: anotherServer,
-          native_video: nativeVideoRef.current,
+          native_video: nativeVideoRef.current && !nativeVideoFailed.current,
           network_stream: networkStreamRef.current,
         },
       });
