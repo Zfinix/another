@@ -204,7 +204,7 @@ async fn forward_loop(
 ) -> Result<()> {
     let mut clock_offset_ms: Option<f64> = None;
     let record = native.is_some().then(|| RecordFeed::register(label, channel.clone()));
-    let mut seen_packet = false;
+    let mut configured = false;
     let mut picture_deadline: Option<Instant> = None;
     loop {
         let mut header = [0u8; 12];
@@ -242,6 +242,10 @@ async fn forward_loop(
                 VideoCodec::H265 => parse_h265_config(&nals),
             };
             if let Some(native) = native.as_deref_mut() {
+                if !configured {
+                    configured = true;
+                    picture_deadline = Some(Instant::now() + NATIVE_PICTURE_TIMEOUT);
+                }
                 let sets = parameter_sets(&nals, codec);
                 let refs: Vec<&[u8]> = sets.iter().map(Vec::as_slice).collect();
                 if let Err(e) = native.configure(codec, &refs) {
@@ -261,10 +265,6 @@ async fn forward_loop(
                 description: base64::engine::general_purpose::STANDARD.encode(&desc),
             });
         } else {
-            if !seen_packet {
-                seen_packet = true;
-                picture_deadline = native.is_some().then(|| Instant::now() + NATIVE_PICTURE_TIMEOUT);
-            }
             let avcc = nals_to_avcc(&data, codec);
             if let Some(native) = native.as_deref_mut() {
                 if let Err(e) = native.decode(&avcc, pts, recv_ms, capture_ms) {
