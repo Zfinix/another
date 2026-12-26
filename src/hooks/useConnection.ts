@@ -3,6 +3,13 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Device, Settings, FrameEvent, Screen, MacroEvent, PerfStats, EncoderTuning, DevSettings, ShowToast } from "../types";
+import { mirroredFingers, spreadFingers, type Fingers, type Point } from "@/lib/pinch";
+
+interface WebKitGestureEvent extends UIEvent {
+  scale: number;
+  clientX: number;
+  clientY: number;
+}
 
 const FRAME_PAD = 8;
 const TITLE_H = 36;
@@ -20,6 +27,15 @@ const MAX_TRACKED_DECODES = 300;
 const SOFTWARE_FALLBACK_MS = 4000;
 const NO_DECODER = "This computer's web view cannot decode video. Update the operating system and try again";
 const NO_H264_DECODER = "This computer cannot decode H.264 video. On Linux, install GStreamer's libav plugin (gstreamer1.0-libav) and try again";
+const KEYCODE_A = 29;
+/** Android's META_CTRL_ON with META_CTRL_LEFT_ON. */
+const META_CTRL = 0x3000;
+const WHEEL_PINCH_STEP = 100;
+const WHEEL_PINCH_END_MS = 150;
+const MIN_PINCH_SCALE = 0.2;
+const MAX_PINCH_SCALE = 4.5;
+const GESTURE_EVENTS = ["gesturestart", "gesturechange", "gestureend"];
+const isMac = navigator.userAgent.includes("Mac");
 const RECORD_FPS = 30;
 const RECORDING_FORMATS = [
   { mime: "video/webm;codecs=vp9", ext: "webm" },
@@ -122,6 +138,7 @@ interface UseConnectionOptions {
   anotherServer?: boolean;
   nativeVideo?: boolean;
   networkStream?: boolean;
+  clipboardSync?: boolean;
 }
 
 export function useConnection(opts: UseConnectionOptions) {
@@ -181,6 +198,11 @@ export function useConnection(opts: UseConnectionOptions) {
   nativeVideoRef.current = !!opts.nativeVideo;
   const networkStreamRef = useRef(opts.networkStream !== false);
   networkStreamRef.current = opts.networkStream !== false;
+  const clipboardSyncRef = useRef(opts.clipboardSync !== false);
+  clipboardSyncRef.current = opts.clipboardSync !== false;
+  const settingsRef = useRef(opts.settings);
+  settingsRef.current = opts.settings;
+  const nativeVideoFailed = useRef(false);
   const [nativeActive, setNativeActive] = useState(false);
   const nativeActiveRef = useRef(false);
   nativeActiveRef.current = nativeActive;
@@ -522,6 +544,10 @@ export function useConnection(opts: UseConnectionOptions) {
           handleRecordConfig(msg.data.codec, b64ToBytes(msg.data.description));
         } else if (msg.event === "record_packet") {
           feedRecordPacket(msg.data.key, msg.data.timestamp, b64ToBytes(msg.data.data));
+        } else if (msg.event === "native_failed") {
+          nativeVideoFailed.current = true;
+          isReconnecting.current = true;
+          reconnectRef.current?.(device, settingsRef.current);
         } else if (msg.event === "native_size") {
           const canvas = canvasRef.current;
           if (canvas) resizeToFrame(canvas, msg.data.width, msg.data.height);
@@ -564,6 +590,7 @@ export function useConnection(opts: UseConnectionOptions) {
       };
 
       const { adaptive: _, ...streamSettings } = s;
+      const clipboardSync = clipboardSyncRef.current;
       const [width, height, videoUrl, native] = await invoke<[number, number, string | null, boolean]>("connect_device", {
         serial: device.serial,
         onFrame: channel,
@@ -573,8 +600,9 @@ export function useConnection(opts: UseConnectionOptions) {
           low_latency: lowLatency,
           encoder_tuning: encoderTuningRef.current,
           another_server: anotherServer,
-          native_video: nativeVideoRef.current,
+          native_video: nativeVideoRef.current && !nativeVideoFailed.current,
           network_stream: networkStreamRef.current,
+          clipboard_sync: clipboardSync,
         },
       });
       if (gen !== connectionGen.current) return;
@@ -620,6 +648,11 @@ export function useConnection(opts: UseConnectionOptions) {
         isProgrammaticResize.current = true;
         await getCurrentWindow().setSize((opts.initialSize ?? windowSizeFor)(width, height));
         isProgrammaticResize.current = false;
+      }
+      // The setting can change while the phone is still connecting.
+      if (gen === connectionGen.current && clipboardSyncRef.current !== clipboardSync) {
+        isReconnecting.current = true;
+        reconnectRef.current?.(device, settingsRef.current);
       }
     } catch (e) {
       if (!silent) setFailure(`${e}`);
@@ -735,6 +768,54 @@ export function useConnection(opts: UseConnectionOptions) {
     try { await invoke("press_button", { button }); } catch { }
   }, []);
 
+  const pinchDragRef = useRef(false);
+  const wheelPinch = useRef<{ center: Point; scale: number; end: ReturnType<typeof setTimeout> | undefined } | null>(null);
+
+  const sendPinch = useCallback((action: string, fingers: Fingers) => {
+    invoke("send_pinch", { action, fingers }).catch(() => { });
+  }, []);
+
+  /** Chromium and WebKitGTK report a trackpad pinch as wheel events with Ctrl held, without a start or an end. */
+  const pinchWithWheel = (center: Point, deltaY: number) => {
+    let pinch = wheelPinch.current;
+    if (!pinch) {
+      pinch = { center, scale: 1, end: undefined };
+      wheelPinch.current = pinch;
+      sendPinch("down", spreadFingers(center, 1));
+    }
+    clearTimeout(pinch.end);
+    pinch.scale = Math.min(Math.max(pinch.scale * Math.exp(-deltaY / WHEEL_PINCH_STEP), MIN_PINCH_SCALE), MAX_PINCH_SCALE);
+    const { scale } = pinch;
+    sendPinch("move", spreadFingers(pinch.center, scale));
+    pinch.end = setTimeout(() => {
+      wheelPinch.current = null;
+      sendPinch("up", spreadFingers(pinch.center, scale));
+    }, WHEEL_PINCH_END_MS);
+  };
+
+  // WebKit on macOS reports a trackpad pinch through its own gesture events, which React does not know.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || screen !== "another") return;
+    let center: Point | null = null;
+    const onGesture = (event: Event) => {
+      event.preventDefault();
+      const e = event as WebKitGestureEvent;
+      if (e.type === "gesturestart") {
+        const rect = canvas.getBoundingClientRect();
+        center = [(e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height];
+        sendPinch("down", spreadFingers(center, 1));
+      } else if (center) {
+        sendPinch(e.type === "gestureend" ? "up" : "move", spreadFingers(center, e.scale));
+        if (e.type === "gestureend") center = null;
+      }
+    };
+    for (const type of GESTURE_EVENTS) canvas.addEventListener(type, onGesture);
+    return () => {
+      for (const type of GESTURE_EVENTS) canvas.removeEventListener(type, onGesture);
+    };
+  }, [screen, failure, sendPinch]);
+
   const handleCanvasMouseEvent = async (e: React.MouseEvent<HTMLCanvasElement>, action: string) => {
     if (!connectedDevice) return;
     const canvas = canvasRef.current;
@@ -742,6 +823,11 @@ export function useConnection(opts: UseConnectionOptions) {
     const rect = canvas.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
+    if (action === "down") pinchDragRef.current = isMac ? e.metaKey : e.ctrlKey;
+    if (pinchDragRef.current) {
+      sendPinch(action, mirroredFingers([x, y]));
+      return;
+    }
     opts.onRecordEvent?.({ type: "touch", action, x, y });
     try { await invoke("send_touch", { action, x, y }); } catch { }
   };
@@ -753,10 +839,38 @@ export function useConnection(opts: UseConnectionOptions) {
     const rect = canvas.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
+    if (e.ctrlKey) {
+      pinchWithWheel([x, y], e.deltaY);
+      return;
+    }
     const dy = e.deltaY > 0 ? -1 : 1;
     opts.onRecordEvent?.({ type: "scroll", x, y, dx: 0, dy });
     try { await invoke("send_scroll", { x, y, dx: 0, dy }); } catch { }
   };
+
+  const pasteToPhone = useCallback(async () => {
+    try {
+      const text = await invoke<string | null>("paste_clipboard");
+      if (text) opts.onRecordEvent?.({ type: "text", text });
+    } catch (e) {
+      showToast("Could not paste on the phone", "error", { detail: `${e}` });
+    }
+  }, [opts.onRecordEvent, showToast]);
+
+  const copyFromPhone = useCallback(async (cut = false) => {
+    try {
+      await invoke("copy_selection", { cut });
+    } catch (e) {
+      showToast("Could not copy from the phone", "error", { detail: `${e}` });
+    }
+  }, [showToast]);
+
+  const selectAll = useCallback(async () => {
+    try {
+      await invoke("send_key", { keycode: KEYCODE_A, action: "down", meta: META_CTRL });
+      await invoke("send_key", { keycode: KEYCODE_A, action: "up", meta: META_CTRL });
+    } catch { }
+  }, []);
 
   const composingRef = useRef(false);
 
@@ -924,6 +1038,9 @@ export function useConnection(opts: UseConnectionOptions) {
     disconnect,
     scheduleReconnect,
     pressButton,
+    pasteToPhone,
+    copyFromPhone,
+    selectAll,
     handleCanvasMouseEvent,
     handleWheel,
     handleKeyDown,

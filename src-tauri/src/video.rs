@@ -6,6 +6,7 @@ use anyhow::Result;
 use base64::Engine;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tokio::io::AsyncReadExt;
 use tokio::sync::Notify;
@@ -15,6 +16,8 @@ const FLAG_KEY_FRAME: u64 = 1 << 62;
 /// The Another server marks a config packet with every pts bit set to carry its clock instead.
 const CLOCK_PTS: u64 = FLAG_KEY_FRAME - 1;
 const CLOCK_PAYLOAD_SIZE: usize = 8;
+/// How long native decoding may go without a picture before the web renderer takes over.
+const NATIVE_PICTURE_TIMEOUT: Duration = Duration::from_secs(4);
 /// Caps the packets kept since the last key frame, so a stream without key frames cannot grow it
 /// forever. Both servers send a key frame at least every 10 s, which this covers up to 240 fps.
 const MAX_KEPT_PACKETS: usize = 2400;
@@ -69,6 +72,8 @@ pub enum FrameEvent {
     RecordPacket { key: bool, data: String, timestamp: u64 },
     #[serde(rename = "disconnected")]
     Disconnected { reason: String },
+    #[serde(rename = "native_failed")]
+    NativeFailed,
     #[serde(rename = "native_size")]
     NativeSize { width: u32, height: u32 },
     #[serde(rename = "native_stats")]
@@ -199,7 +204,19 @@ async fn forward_loop(
 ) -> Result<()> {
     let mut clock_offset_ms: Option<f64> = None;
     let record = native.is_some().then(|| RecordFeed::register(label, channel.clone()));
+    let mut first_packet: Option<Instant> = None;
+    let mut native_settled = native.is_none();
     loop {
+        if !native_settled {
+            if native.as_deref().is_some_and(NativeVideo::has_picture) {
+                native_settled = true;
+            } else if first_packet.is_some_and(|at| at.elapsed() > NATIVE_PICTURE_TIMEOUT) {
+                eprintln!("[native-video] no picture, switching to the web renderer");
+                native_settled = true;
+                let _ = channel.send(FrameEvent::NativeFailed);
+            }
+        }
+
         let mut header = [0u8; 12];
         socket.read_exact(&mut header).await?;
 
@@ -254,6 +271,7 @@ async fn forward_loop(
                 description: base64::engine::general_purpose::STANDARD.encode(&desc),
             });
         } else {
+            first_packet.get_or_insert_with(Instant::now);
             let avcc = nals_to_avcc(&data, codec);
             if let Some(native) = native.as_deref_mut() {
                 if let Err(e) = native.decode(&avcc, pts, recv_ms, capture_ms) {

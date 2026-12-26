@@ -101,6 +101,7 @@ function App() {
   const [activePreset, setActivePreset] = useState(() => localStorage.getItem("active_preset") ?? "best");
   const [devSettings, setDevSettings] = useState<DevSettings>(() => readJson("dev_settings", DEFAULT_DEV_SETTINGS));
   const [networkPrefs, setNetworkPrefsState] = useState<NetworkPrefs>(() => readJson("network_prefs", { autoReconnect: true, showTailnet: true }));
+  const [clipboardSync, setClipboardSyncState] = useState(() => localStorage.getItem("clipboard_sync") !== "false");
   const [stayAwake, setStayAwakeState] = useState(() => localStorage.getItem("stay_awake") === "true");
   const [savePath, setSavePathState] = useState(() => localStorage.getItem("save_path") || "");
   const [wifiPort, setWifiPortState] = useState(() => parseInt(localStorage.getItem("wifi_port") || "5555", 10));
@@ -362,6 +363,11 @@ function App() {
     }
     updater.checkForUpdates(true);
   }, []);
+
+  const setClipboardSync = (on: boolean) => {
+    setClipboardSyncState(on);
+    store("clipboard_sync", String(on));
+  };
 
   const setStayAwake = (on: boolean) => {
     setStayAwakeState(on);
@@ -757,6 +763,8 @@ function App() {
         onGlass={setGlass}
         savePath={savePath}
         onSavePath={setSavePath}
+        clipboardSync={clipboardSync}
+        onClipboardSync={setClipboardSync}
         macrosDir={macro.macrosDir}
         onMacrosDir={(dir) => { macro.setMacrosDir(dir); showToast("Macros folder changed", "success", { detail: dir }); }}
         networkPrefs={networkPrefs}

@@ -6,7 +6,7 @@ use libadb::sync::FileMode;
 use libadb::{Connection, ConnectionConfig, HostBanner, Splittable, TokioTcp};
 use std::path::PathBuf;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::task::JoinHandle;
 
 pub trait DeviceIo: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -14,6 +14,10 @@ pub trait DeviceIo: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> DeviceIo for T {}
 
 pub type DeviceStream = Box<dyn DeviceIo>;
+
+/// The control channel is read and written separately, so waiting for the phone never holds up input.
+pub type ControlWriter = WriteHalf<DeviceStream>;
+pub type ControlReader = ReadHalf<DeviceStream>;
 
 type AdbWriter = libadb::Writer<<TokioTcp as Splittable>::WriteHalf>;
 

@@ -12,7 +12,7 @@ import java.io.IOException
 import java.io.InputStream
 
 /** Reads control messages from the client and injects them. Message layouts match scrcpy 2.7 plus types 100 to 102. */
-class Controller(stream: InputStream) {
+class Controller(stream: InputStream, private val messages: DeviceMessages, private val clipboardSync: Boolean) {
 
     companion object {
         private const val TYPE_INJECT_KEYCODE = 0
@@ -31,6 +31,9 @@ class Controller(stream: InputStream) {
         private const val TYPE_SET_VIDEO_BIT_RATE = 100
         private const val TYPE_REQUEST_KEY_FRAME = 101
         private const val TYPE_SET_VIDEO_SIZE = 102
+        private const val COPY_KEY_COPY = 1
+        private const val COPY_KEY_CUT = 2
+        private const val MAX_CLIPBOARD_BYTES = 256 * 1024
         private const val DISPLAY_ID = 0
     }
 
@@ -40,6 +43,7 @@ class Controller(stream: InputStream) {
     private var lastTouchDown = 0L
 
     fun run() {
+        if (clipboardSync) Clipboard.listen { Clipboard.copiedText()?.let(messages::sendClipboard) }
         try {
             while (true) {
                 handle(input.readUnsignedByte())
@@ -81,11 +85,14 @@ class Controller(stream: InputStream) {
                 injectScroll(position, hScroll, vScroll, buttons)
             }
             TYPE_BACK_OR_SCREEN_ON -> backOrScreenOn(input.readUnsignedByte())
-            TYPE_GET_CLIPBOARD, TYPE_SET_SCREEN_POWER_MODE -> input.readUnsignedByte()
+            TYPE_GET_CLIPBOARD -> copy(input.readUnsignedByte())
+            TYPE_SET_SCREEN_POWER_MODE -> input.readUnsignedByte()
             TYPE_SET_CLIPBOARD -> {
                 input.readLong()
                 val paste = input.readUnsignedByte() != 0
-                val bytes = ByteArray(input.readInt()).also { input.readFully(it) }
+                val size = input.readInt()
+                if (size !in 0..MAX_CLIPBOARD_BYTES) throw IOException("Invalid clipboard size $size")
+                val bytes = ByteArray(size).also { input.readFully(it) }
                 if (Clipboard.set(String(bytes, Charsets.UTF_8)) && paste) pasteClipboard()
             }
             TYPE_EXPAND_NOTIFICATION_PANEL, TYPE_EXPAND_SETTINGS_PANEL, TYPE_COLLAPSE_PANELS,
@@ -111,12 +118,26 @@ class Controller(stream: InputStream) {
         return x to y
     }
 
-    private fun injectKey(action: Int, keycode: Int, repeat: Int, metaState: Int): Boolean {
+    private fun injectKey(action: Int, keycode: Int, repeat: Int, metaState: Int, wait: Boolean = false): Boolean {
         val now = SystemClock.uptimeMillis()
         val event = KeyEvent(
             now, now, action, keycode, repeat, metaState, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
         )
-        return Input.inject(event)
+        return Input.inject(event, wait)
+    }
+
+    /** Copies or cuts the selection. With clipboard sync on, the clipboard listener sends the text. */
+    private fun copy(copyKey: Int) {
+        val keycode = when (copyKey) {
+            COPY_KEY_COPY -> KeyEvent.KEYCODE_COPY
+            COPY_KEY_CUT -> KeyEvent.KEYCODE_CUT
+            else -> null
+        }
+        if (keycode != null) {
+            injectKey(KeyEvent.ACTION_DOWN, keycode, 0, 0, wait = true)
+            injectKey(KeyEvent.ACTION_UP, keycode, 0, 0, wait = true)
+        }
+        if (!clipboardSync) Clipboard.copiedText()?.let(messages::sendClipboard)
     }
 
     private fun pasteClipboard() {

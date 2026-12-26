@@ -144,6 +144,7 @@ export type FrameEvent =
   | { event: "record_config"; data: { codec: string; description: string } }
   | { event: "record_packet"; data: { key: boolean; data: string; timestamp: number } }
   | { event: "disconnected"; data: { reason: string } }
+  | { event: "native_failed"; data?: undefined }
   | { event: "native_size"; data: { width: number; height: number } }
   | {
       event: "native_stats";

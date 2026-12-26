@@ -63,7 +63,7 @@ object Main {
         connection.control?.let { endpoint ->
             thread(name = "control") {
                 try {
-                    Controller(endpoint.input).run()
+                    Controller(endpoint.input, DeviceMessages(endpoint.output), options.clipboardSync).run()
                 } finally {
                     finished.countDown()
                 }

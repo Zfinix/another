@@ -6,13 +6,16 @@ import android.content.Intent
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Parcel
 import android.view.InputEvent
 import android.view.Surface
 import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 
 /** Hidden system services reached by reflection, as scrcpy does (Apache-2.0, Genymobile). */
 @SuppressLint("PrivateApi,DiscouragedPrivateApi")
@@ -137,6 +140,7 @@ object SurfaceControlApi {
 @SuppressLint("PrivateApi,DiscouragedPrivateApi")
 object Input {
     private const val INJECT_MODE_ASYNC = 0
+    private const val INJECT_MODE_WAIT_FOR_FINISH = 2
 
     private val manager: Any by lazy {
         val cls = try {
@@ -151,8 +155,9 @@ object Input {
         manager.javaClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
     }
 
-    fun inject(event: InputEvent): Boolean = try {
-        inject.invoke(manager, event, INJECT_MODE_ASYNC) as Boolean
+    /** With [wait], returns only once the focused app has handled the event. */
+    fun inject(event: InputEvent, wait: Boolean = false): Boolean = try {
+        inject.invoke(manager, event, if (wait) INJECT_MODE_WAIT_FOR_FINISH else INJECT_MODE_ASYNC) as Boolean
     } catch (e: ReflectiveOperationException) {
         Ln.e("Could not inject input event", e)
         false
@@ -261,23 +266,63 @@ object Activities {
 /** The system clipboard. Typing goes through it for characters the virtual keyboard has no key for, such as ą or emoji. */
 @SuppressLint("PrivateApi,DiscouragedPrivateApi")
 object Clipboard {
+    /** Marks clips that came from the computer, so they are never sent back to it. */
+    private const val LABEL = "another"
+    private const val LISTENER = "android.content.IOnPrimaryClipChangedListener"
+
     private val manager: Any by lazy { Services.get("clipboard", "android.content.IClipboard") }
 
     fun set(text: String): Boolean = try {
-        val clip = ClipData.newPlainText(null, text)
-        val method = manager.javaClass.methods.first { it.name == "setPrimaryClip" }
-        // Android added the user id, then an attribution tag, then a device id to this call.
-        val args: Array<Any?> = when (method.parameterTypes.size) {
-            2 -> arrayOf(clip, FakeContext.PACKAGE_NAME)
-            3 -> arrayOf(clip, FakeContext.PACKAGE_NAME, 0)
-            4 -> arrayOf(clip, FakeContext.PACKAGE_NAME, null, 0)
-            else -> arrayOf(clip, FakeContext.PACKAGE_NAME, null, 0, 0)
-        }
-        method.invoke(manager, *args)
+        call("setPrimaryClip", ClipData.newPlainText(LABEL, text))
         true
     } catch (e: Exception) {
         Ln.e("Could not set the clipboard", e)
         false
+    }
+
+    /** The text copied on the phone, or null when there is none or it came from the computer. */
+    fun copiedText(): String? = try {
+        (call("getPrimaryClip") as ClipData?)
+            ?.takeIf { it.itemCount > 0 && it.description?.label?.toString() != LABEL }
+            ?.getItemAt(0)?.text?.toString()?.takeIf { it.isNotEmpty() }
+    } catch (e: Exception) {
+        Ln.e("Could not read the clipboard", e)
+        null
+    }
+
+    /** Calls [onChange] on a binder thread whenever the clipboard changes. */
+    fun listen(onChange: () -> Unit) {
+        try {
+            val binder = object : Binder() {
+                override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                    if (code != FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
+                    onChange()
+                    return true
+                }
+            }
+            val type = Class.forName(LISTENER)
+            val listener = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+                if (method.name == "asBinder") binder else null
+            }
+            call("addPrimaryClipChangedListener", listener)
+        } catch (e: Exception) {
+            Ln.e("Could not follow the clipboard", e)
+        }
+    }
+
+    /** Android versions add a user id, an attribution tag and a device id to these calls, so arguments go by type. */
+    private fun call(name: String, value: Any? = null): Any? {
+        val method = manager.javaClass.methods.first { it.name == name }
+        var named = false
+        val args = method.parameterTypes.map { type ->
+            when {
+                type == String::class.java -> if (named) null else FakeContext.PACKAGE_NAME.also { named = true }
+                type == Int::class.javaPrimitiveType -> 0
+                type == Boolean::class.javaPrimitiveType -> true
+                else -> value
+            }
+        }
+        return method.invoke(manager, *args.toTypedArray())
     }
 }
 

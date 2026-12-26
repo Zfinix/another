@@ -17,6 +17,10 @@ impl NativeVideo {
     pub fn decode(&mut self, _avcc: &[u8], _pts: u64, _recv_ms: f64, _capture_ms: Option<f64>) -> Result<()> {
         Ok(())
     }
+
+    pub fn has_picture(&self) -> bool {
+        false
+    }
 }
 
 pub fn set_frame(_label: &str, _x: f64, _y: f64, _width: f64, _height: f64) {}

@@ -1,6 +1,7 @@
 use another_core::{adb, control, macro_engine, scrcpy};
 use another_core::scrcpy::StreamSettings;
 use crate::audio::{self, AudioHandle};
+use crate::clipboard;
 use crate::state::{apply_audio_focus, AppState, ScrcpySession};
 use crate::native_video;
 use crate::remote::RemoteState;
@@ -172,6 +173,8 @@ pub async fn connect_device(
         video::VideoCodec::H264
     };
 
+    let clipboard = tokio::spawn(clipboard::follow_phone(streams.device_messages));
+
     tokio::spawn(async move {
         let ws = match ws_endpoint {
             Some(endpoint) => endpoint.accept(VIEWER_CONNECT_TIMEOUT).await.map(Some),
@@ -188,6 +191,7 @@ pub async fn connect_device(
                 });
             }
         }
+        clipboard.abort();
         let _ = server_process.kill().await;
         finish_session(&sessions_arc, &stay_on_arc, &label, |current| current.id == session_id).await;
     });
@@ -271,11 +275,12 @@ pub async fn send_key(
     window: WebviewWindow,
     keycode: u32,
     action: String,
+    meta: Option<u32>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let sessions = state.sessions.lock().await;
     let session = sessions.get(window.label()).ok_or("Not connected")?;
-    control::inject_keycode(&session.control_socket, &action, keycode, 0, 0)
+    control::inject_keycode(&session.control_socket, &action, keycode, 0, meta.unwrap_or(0))
         .await
         .map_err(|e| e.to_string())
 }
@@ -287,6 +292,52 @@ pub async fn send_text(window: WebviewWindow, text: String, state: State<'_, App
     control::type_text(&session.control_socket, &text)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Pastes the computer's copied text into the phone and returns it, or None when no text is copied.
+#[tauri::command]
+pub async fn paste_clipboard(window: WebviewWindow, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let Some(text) = clipboard::read_text().await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let sessions = state.sessions.lock().await;
+    let session = sessions.get(window.label()).ok_or("Not connected")?;
+    control::set_clipboard(&session.control_socket, &text, true)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Some(text))
+}
+
+#[tauri::command]
+pub async fn copy_selection(window: WebviewWindow, cut: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let sessions = state.sessions.lock().await;
+    let session = sessions.get(window.label()).ok_or("Not connected")?;
+    control::copy_selection(&session.control_socket, cut)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn send_pinch(
+    window: WebviewWindow,
+    action: String,
+    fingers: [(f64, f64); 2],
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let sessions = state.sessions.lock().await;
+    let session = sessions.get(window.label()).ok_or("Not connected")?;
+    let fingers = fingers.map(|(x, y)| {
+        ((x * session.screen_width as f64) as u32, (y * session.screen_height as f64) as u32)
+    });
+    control::inject_pinch(
+        &session.control_socket,
+        &action,
+        fingers,
+        session.screen_width as u16,
+        session.screen_height as u16,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -733,7 +784,7 @@ pub async fn stop_mcp_server(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
-async fn live_control_socket(window: &WebviewWindow, state: &State<'_, AppState>) -> Result<Arc<Mutex<another_core::transport::DeviceStream>>, String> {
+async fn live_control_socket(window: &WebviewWindow, state: &State<'_, AppState>) -> Result<Arc<Mutex<another_core::transport::ControlWriter>>, String> {
     let sessions = state.sessions.lock().await;
     let session = sessions.get(window.label()).ok_or("Not connected")?;
     if !session.live_video_control {

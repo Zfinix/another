@@ -45,6 +45,8 @@ The Mac app is signed and notarized.
 - See a phone's lock screen, battery, storage, memory and display before you mirror
 - Starts on **Best for this phone**: 1920 at the phone's full refresh rate, with adaptive quality on Wi-Fi
 - Phone audio on your Mac (Android 11+), screenshots and screen recordings
+- Copy on the phone and paste on your computer, or the other way round, with accents and emoji intact
+- Pinch to zoom with the trackpad, or hold `⌘` and drag
 - Drop an APK on the mirror to install it, or any other file to send it to the phone's Downloads
 
 ### Around the phone
@@ -196,6 +198,10 @@ npx skills add Zfinix/another@another-android
 | `⌘P` | Power |
 | `⌘+` / `⌘-` | Volume up / down |
 | `⌘M` | Mute or unmute the phone |
+| `⌘V` | Paste your computer's text on the phone |
+| `⌘C` / `⌘X` | Copy / cut from the phone |
+| `⌘A` | Select all on the phone |
+| `⌘` + drag | Pinch to zoom |
 | `⇧⌘S` | Take a screenshot |
 | `⇧⌘R` | Start or stop recording |
 | `⇧⌘M` | Record or stop a macro |
@@ -241,6 +247,15 @@ bash server/build.sh
 ```sh
 sudo apt update
 sudo apt install libwebkit2gtk-4.1-dev pkg-config libasound2-dev
+```
+
+## Test
+
+```sh
+bun run lint
+bun run test
+bun scripts/build-cli.ts debug
+cargo test --workspace
 ```
 
 ## Build

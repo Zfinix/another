@@ -8,7 +8,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Child;
 
 use crate::adb;
-use crate::transport::{self, DeviceStream, DirectDevice};
+use crate::transport::{self, ControlReader, ControlWriter, DeviceStream, DirectDevice};
 
 const SCRCPY_SERVER_REMOTE_PATH: &str = "/data/local/tmp/scrcpy-server.jar";
 
@@ -31,6 +31,8 @@ pub struct StreamSettings {
     pub native_video: bool,
     #[serde(default = "default_network_stream")]
     pub network_stream: bool,
+    #[serde(default)]
+    pub clipboard_sync: bool,
 }
 
 fn default_network_stream() -> bool {
@@ -92,6 +94,7 @@ impl Default for StreamSettings {
             another_server: false,
             native_video: false,
             network_stream: true,
+            clipboard_sync: false,
         }
     }
 }
@@ -99,7 +102,8 @@ impl Default for StreamSettings {
 pub struct ConnectedStreams {
     pub video_socket: DeviceStream,
     pub audio_socket: Option<DeviceStream>,
-    pub control_socket: DeviceStream,
+    pub control_socket: ControlWriter,
+    pub device_messages: ControlReader,
     pub screen_width: u32,
     pub screen_height: u32,
 }
@@ -162,6 +166,7 @@ fn server_command(settings: &StreamSettings, tunnel_forward: bool) -> String {
          tunnel_forward={tunnel_forward} \
          {audio_args} \
          control=true \
+         clipboard_autosync={clipboard_sync} \
          video_codec={codec} \
          max_size={max_size} \
          max_fps={max_fps} \
@@ -182,6 +187,7 @@ fn server_command(settings: &StreamSettings, tunnel_forward: bool) -> String {
         },
         tunnel_forward = tunnel_forward,
         audio_args = audio_args,
+        clipboard_sync = settings.clipboard_sync,
         codec = settings.video_codec,
         max_size = settings.max_size,
         max_fps = settings.max_fps,
@@ -403,10 +409,12 @@ async fn read_stream_meta(
     let screen_width = u32::from_be_bytes([size_buf[0], size_buf[1], size_buf[2], size_buf[3]]);
     let screen_height = u32::from_be_bytes([size_buf[4], size_buf[5], size_buf[6], size_buf[7]]);
 
+    let (device_messages, control_socket) = tokio::io::split(control_socket);
     Ok(ConnectedStreams {
         video_socket,
         audio_socket,
         control_socket,
+        device_messages,
         screen_width,
         screen_height,
     })
@@ -535,6 +543,16 @@ mod tests {
         let command = super::server_command(&settings, true);
         assert!(command.contains("app_process / dev.another.server.Main another-1 "));
         assert!(command.contains(" max_queued_frames=6"));
+    }
+
+    #[test]
+    fn clipboard_sync_is_off_unless_asked_for() {
+        assert!(super::server_command(&StreamSettings::default(), false).contains(" clipboard_autosync=false "));
+        let settings = StreamSettings {
+            clipboard_sync: true,
+            ..StreamSettings::default()
+        };
+        assert!(super::server_command(&settings, false).contains(" clipboard_autosync=true "));
     }
 
     #[test]

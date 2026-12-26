@@ -196,6 +196,11 @@ impl NativeVideo {
         Ok(())
     }
 
+    /// Whether any picture has been decoded and put on screen.
+    pub fn has_picture(&self) -> bool {
+        self.context.shown.lock().is_ok_and(|shown| !shown.is_empty())
+    }
+
     fn record_packet(&self, bytes: usize, pts: u64, recv_ms: f64, capture_ms: Option<f64>) {
         let Ok(mut stats) = self.context.stats.lock() else {
             return;
