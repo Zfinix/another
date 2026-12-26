@@ -178,7 +178,11 @@ jobs:
           TAG="${{ needs.release-notes.outputs.tag }}"
           VERSION=$(jq -r .version src-tauri/tauri.conf.json)
           PRODUCT=$(jq -r .productName src-tauri/tauri.conf.json)
-          APPIMAGE=$(ls src-tauri/target/release/bundle/appimage/*.AppImage /tmp/appimage/*.AppImage 2>/dev/null | head -1)
+          APPIMAGE=$(ls src-tauri/target/release/bundle/appimage/*.AppImage /tmp/appimage/*.AppImage 2>/dev/null | head -1 || true)
+          if [ -z "$APPIMAGE" ]; then
+            echo "::error::No AppImage found to make an archive of."
+            exit 1
+          fi
           WORK=$(mktemp -d)
           cp "$APPIMAGE" "$WORK/app.AppImage"
           chmod +x "$WORK/app.AppImage"
