@@ -23,6 +23,7 @@ class Options(
     val videoCodecOptions: List<CodecOption>,
     val maxQueuedFrames: Int,
     val sendClock: Boolean,
+    val clipboardSync: Boolean,
     val listenPort: Int,
     val token: ByteArray?,
     val debug: Boolean,
@@ -47,6 +48,7 @@ class Options(
             var videoCodecOptions = emptyList<CodecOption>()
             var maxQueuedFrames = 0
             var sendClock = false
+            var clipboardSync = false
             var listenPort = 0
             var token: ByteArray? = null
             var debug = false
@@ -77,6 +79,7 @@ class Options(
                     "video_codec_options" -> videoCodecOptions = parseCodecOptions(value)
                     "max_queued_frames" -> maxQueuedFrames = value.toInt()
                     "send_clock" -> sendClock = value.toBoolean()
+                    "clipboard_autosync" -> clipboardSync = value.toBoolean()
                     "listen_port" -> listenPort = value.toInt()
                     "token" -> token = parseHex(value)
                     "log_level" -> debug = value == "debug" || value == "verbose"
@@ -86,7 +89,8 @@ class Options(
 
             return Options(
                 scid, tunnelForward, audio, control, videoCodec, maxSize, maxFps, videoBitRate,
-                sendDeviceMeta, sendDummyByte, videoCodecOptions, maxQueuedFrames, sendClock, listenPort, token, debug,
+                sendDeviceMeta, sendDummyByte, videoCodecOptions, maxQueuedFrames, sendClock, clipboardSync,
+                listenPort, token, debug,
             )
         }
 

@@ -61,6 +61,8 @@ interface SettingsDialogProps {
   onGlass: (glass: { opacity: number; blur: number }) => void;
   savePath: string;
   onSavePath: (path: string) => void;
+  clipboardSync: boolean;
+  onClipboardSync: (on: boolean) => void;
   macrosDir: string;
   onMacrosDir: (dir: string) => void;
   networkPrefs: NetworkPrefs;
@@ -165,6 +167,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   if (typeof dir === "string") props.onMacrosDir(dir);
                 }}
               />
+            </Section>
+            <Section label="Clipboard">
+              <SwitchRow label="Copy text from the phone to this computer" checked={props.clipboardSync} onChange={props.onClipboardSync} />
             </Section>
             <Section label="About">
               <ValueRow label={`Another ${props.version ? `v${props.version}` : ""}`} value="Check for updates" accent onClick={props.onCheckForUpdates} />

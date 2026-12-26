@@ -1,7 +1,7 @@
 use another_core::macro_engine::{self, MacroEvent, MacroRecorder};
 use another_core::{adb, accessibility, control, scrcpy};
 use another_core::scrcpy::StreamSettings;
-use another_core::transport::DeviceStream;
+use another_core::transport::ControlWriter;
 use base64::Engine;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -16,7 +16,7 @@ use tokio::sync::Mutex;
 
 struct Session {
     device_serial: String,
-    control_socket: Arc<Mutex<DeviceStream>>,
+    control_socket: Arc<Mutex<ControlWriter>>,
     screen_width: u32,
     screen_height: u32,
     shutdown: Arc<tokio::sync::Notify>,
@@ -257,6 +257,7 @@ impl AnotherMcp {
             another_server: false,
             native_video: false,
             network_stream: false,
+            clipboard_sync: false,
         };
 
         let port: u16 = 27183;

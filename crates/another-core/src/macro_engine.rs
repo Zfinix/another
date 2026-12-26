@@ -1,5 +1,5 @@
 use crate::control;
-use crate::transport::DeviceStream;
+use crate::transport::ControlWriter;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -67,7 +67,7 @@ impl MacroRecorder {
 
 pub async fn play_events(
     events: &[TimedEvent],
-    socket: &Arc<Mutex<DeviceStream>>,
+    socket: &Arc<Mutex<ControlWriter>>,
     screen_w: u32,
     screen_h: u32,
 ) -> Result<()> {

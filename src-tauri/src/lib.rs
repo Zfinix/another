@@ -1,4 +1,5 @@
 mod audio;
+mod clipboard;
 mod commands;
 mod state;
 #[cfg(target_os = "macos")]
@@ -249,6 +250,9 @@ pub fn run() {
             commands::send_touch,
             commands::send_key,
             commands::send_text,
+            commands::paste_clipboard,
+            commands::copy_selection,
+            commands::send_pinch,
             commands::send_scroll,
             commands::take_screenshot,
             commands::press_button,

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "lint": "eslint .",
+    "test": "bun test src",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",

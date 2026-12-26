@@ -102,6 +102,7 @@ export default function MirrorApp({ identity }: { identity: MirrorIdentity }) {
   const [devSettings, setDevSettings] = useState<DevSettings>(() => readStoredJson("dev_settings", DEFAULT_DEV_SETTINGS));
   const [pins, setPins] = useState<QuickActionId[]>(() => readPins());
   const [stayAwake, setStayAwake] = useState(() => localStorage.getItem("stay_awake") === "true");
+  const [clipboardSync, setClipboardSync] = useState(() => localStorage.getItem("clipboard_sync") !== "false");
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   const [showCommandBar, setShowCommandBar] = useState(false);
   const [focused, setFocused] = useState(true);
@@ -182,8 +183,9 @@ export default function MirrorApp({ identity }: { identity: MirrorIdentity }) {
     anotherServer: devSettings.anotherServer,
     nativeVideo: devSettings.nativeVideo,
     networkStream: devSettings.networkStream,
+    clipboardSync,
   });
-  const { connectedDevice, connectToDevice, scheduleReconnect, pressButton } = connection;
+  const { connectedDevice, connectToDevice, scheduleReconnect, pressButton, pasteToPhone, copyFromPhone, selectAll } = connection;
   scheduleReconnectRef.current = scheduleReconnect;
   connectedRef.current = !!connectedDevice;
 
@@ -261,6 +263,11 @@ export default function MirrorApp({ identity }: { identity: MirrorIdentity }) {
   useEffect(() => onStored("toolbar_pins", (value) => setPins(readPins(value))), []);
 
   useEffect(() => onStored("stay_awake", (value) => setStayAwake(value === "true")), []);
+
+  useEffect(() => onStored("clipboard_sync", (value) => {
+    setClipboardSync(value !== "false");
+    if (connectedRef.current) scheduleReconnectRef.current?.(settingsRef.current);
+  }), []);
 
   const finishRecordingRef = useRef(connection.finishRecording);
   finishRecordingRef.current = connection.finishRecording;
@@ -364,6 +371,10 @@ export default function MirrorApp({ identity }: { identity: MirrorIdentity }) {
     { id: "vol-up", label: "Volume up", icon: "volumeUp", keys: [MOD, "+"], key: "=", section: "Phone", action: () => pressButton("volume_up") },
     { id: "vol-down", label: "Volume down", icon: "volumeDown", keys: [MOD, "-"], key: "-", section: "Phone", action: () => pressButton("volume_down") },
     { id: "mute", label: connection.muted ? "Unmute the phone" : "Mute the phone", icon: "mute", keys: [MOD, "M"], key: "m", section: "Phone", action: () => connection.setMuted(!connection.muted) },
+    { id: "paste", label: "Paste on the phone", icon: "down", keys: [MOD, "V"], key: "v", section: "Phone", action: pasteToPhone },
+    { id: "copy", label: "Copy from the phone", icon: "copy", keys: [MOD, "C"], key: "c", section: "Phone", action: () => copyFromPhone() },
+    { id: "cut", label: "Cut from the phone", icon: "copy", keys: [MOD, "X"], key: "x", section: "Phone", action: () => copyFromPhone(true) },
+    { id: "select-all", label: "Select all on the phone", icon: "copy", keys: [MOD, "A"], key: "a", section: "Phone", action: selectAll },
     { id: "screenshot", label: "Take a screenshot", icon: "shot", keys: ["⇧", MOD, "S"], key: "s", shift: true, section: "Phone", action: takeScreenshot },
     { id: "record", label: connection.recording ? "Stop recording" : "Start recording", icon: "record", keys: ["⇧", MOD, "R"], key: "r", shift: true, section: "Phone", action: toggleRecording },
     { id: "stats", label: devSettings.perfOverlay ? "Hide stream stats" : "Show stream stats", icon: "stats", keys: [MOD, "I"], key: "i", section: "Phone", action: toggleStats },
@@ -376,7 +387,7 @@ export default function MirrorApp({ identity }: { identity: MirrorIdentity }) {
     { id: "always-on-top", label: alwaysOnTop ? "Stop keeping on top" : "Keep on top of other windows", icon: "pin", keys: ["⇧", MOD, "T"], key: "t", shift: true, section: "App", action: toggleAlwaysOnTop },
     { id: "macro-toggle", label: macro.macroRecording ? "Stop recording the macro" : "Record a macro", icon: "wand", keys: ["⇧", MOD, "M"], key: "m", shift: true, section: "Macros", action: macro.toggleRecording },
     ...macro.macros.map((m) => ({ id: `macro:${m.name}`, label: m.name, icon: "wand" as const, keys: [], meta: `${m.event_count} events`, section: "Macros", action: () => macro.playMacro(m.name) })),
-  ], [connection.muted, connection.recording, connection.streamReady, devSettings.perfOverlay, alwaysOnTop, macro.macroRecording, macro.macros, takeScreenshot, pressButton, cycleTheme, toggleAlwaysOnTop, openSettings, closeWindow, latencyProbe.run]);
+  ], [connection.muted, connection.recording, connection.streamReady, devSettings.perfOverlay, alwaysOnTop, macro.macroRecording, macro.macros, takeScreenshot, pressButton, pasteToPhone, copyFromPhone, selectAll, cycleTheme, toggleAlwaysOnTop, openSettings, closeWindow, latencyProbe.run]);
 
   const commandsRef = useRef(commands);
   commandsRef.current = commands;

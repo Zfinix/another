@@ -1,5 +1,5 @@
 use crate::audio::AudioHandle;
-use another_core::transport::DeviceStream;
+use another_core::transport::ControlWriter;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -11,7 +11,7 @@ const SERVER_PORTS: u16 = 64;
 pub struct ScrcpySession {
     pub id: u64,
     pub device_serial: String,
-    pub control_socket: Arc<Mutex<DeviceStream>>,
+    pub control_socket: Arc<Mutex<ControlWriter>>,
     pub screen_width: u32,
     pub screen_height: u32,
     pub shutdown: Arc<tokio::sync::Notify>,
