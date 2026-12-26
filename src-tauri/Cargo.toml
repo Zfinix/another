@@ -1,6 +1,6 @@
 [package]
 name = "Another"
-version = "1.0.2"
+version = "1.1.0"
 description = "Android screen another and control"
 authors = ["you"]
 edition = "2021"
