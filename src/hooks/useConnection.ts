@@ -200,6 +200,8 @@ export function useConnection(opts: UseConnectionOptions) {
   networkStreamRef.current = opts.networkStream !== false;
   const clipboardSyncRef = useRef(opts.clipboardSync !== false);
   clipboardSyncRef.current = opts.clipboardSync !== false;
+  const settingsRef = useRef(opts.settings);
+  settingsRef.current = opts.settings;
   const nativeVideoFailed = useRef(false);
   const [nativeActive, setNativeActive] = useState(false);
   const nativeActiveRef = useRef(false);
@@ -545,7 +547,7 @@ export function useConnection(opts: UseConnectionOptions) {
         } else if (msg.event === "native_failed") {
           nativeVideoFailed.current = true;
           isReconnecting.current = true;
-          reconnectRef.current?.(device, s);
+          reconnectRef.current?.(device, settingsRef.current);
         } else if (msg.event === "native_size") {
           const canvas = canvasRef.current;
           if (canvas) resizeToFrame(canvas, msg.data.width, msg.data.height);
@@ -588,6 +590,7 @@ export function useConnection(opts: UseConnectionOptions) {
       };
 
       const { adaptive: _, ...streamSettings } = s;
+      const clipboardSync = clipboardSyncRef.current;
       const [width, height, videoUrl, native] = await invoke<[number, number, string | null, boolean]>("connect_device", {
         serial: device.serial,
         onFrame: channel,
@@ -599,7 +602,7 @@ export function useConnection(opts: UseConnectionOptions) {
           another_server: anotherServer,
           native_video: nativeVideoRef.current && !nativeVideoFailed.current,
           network_stream: networkStreamRef.current,
-          clipboard_sync: clipboardSyncRef.current,
+          clipboard_sync: clipboardSync,
         },
       });
       if (gen !== connectionGen.current) return;
@@ -645,6 +648,11 @@ export function useConnection(opts: UseConnectionOptions) {
         isProgrammaticResize.current = true;
         await getCurrentWindow().setSize((opts.initialSize ?? windowSizeFor)(width, height));
         isProgrammaticResize.current = false;
+      }
+      // The setting can change while the phone is still connecting.
+      if (gen === connectionGen.current && clipboardSyncRef.current !== clipboardSync) {
+        isReconnecting.current = true;
+        reconnectRef.current?.(device, settingsRef.current);
       }
     } catch (e) {
       if (!silent) setFailure(`${e}`);
@@ -781,7 +789,7 @@ export function useConnection(opts: UseConnectionOptions) {
     sendPinch("move", spreadFingers(pinch.center, scale));
     pinch.end = setTimeout(() => {
       wheelPinch.current = null;
-      sendPinch("up", spreadFingers(center, scale));
+      sendPinch("up", spreadFingers(pinch.center, scale));
     }, WHEEL_PINCH_END_MS);
   };
 
