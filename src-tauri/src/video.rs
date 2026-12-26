@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::Notify;
 
 const FLAG_CONFIG: u64 = 1 << 63;
@@ -204,21 +204,11 @@ async fn forward_loop(
 ) -> Result<()> {
     let mut clock_offset_ms: Option<f64> = None;
     let record = native.is_some().then(|| RecordFeed::register(label, channel.clone()));
-    let mut first_packet: Option<Instant> = None;
-    let mut native_settled = native.is_none();
+    let mut configured = false;
+    let mut picture_deadline: Option<Instant> = None;
     loop {
-        if !native_settled {
-            if native.as_deref().is_some_and(NativeVideo::has_picture) {
-                native_settled = true;
-            } else if first_packet.is_some_and(|at| at.elapsed() > NATIVE_PICTURE_TIMEOUT) {
-                eprintln!("[native-video] no picture, switching to the web renderer");
-                native_settled = true;
-                let _ = channel.send(FrameEvent::NativeFailed);
-            }
-        }
-
         let mut header = [0u8; 12];
-        socket.read_exact(&mut header).await?;
+        read_with_deadline(socket, &mut header, &mut picture_deadline, || check_picture(native.as_deref_mut(), channel)).await?;
 
         let pts_flags = u64::from_be_bytes(header[0..8].try_into()?);
         let is_config = pts_flags & FLAG_CONFIG != 0;
@@ -231,7 +221,7 @@ async fn forward_loop(
         }
 
         let mut data = vec![0u8; size];
-        socket.read_exact(&mut data).await?;
+        read_with_deadline(socket, &mut data, &mut picture_deadline, || check_picture(native.as_deref_mut(), channel)).await?;
         let recv_ms = epoch_ms();
 
         if is_config && pts == CLOCK_PTS && data.len() == CLOCK_PAYLOAD_SIZE {
@@ -252,6 +242,10 @@ async fn forward_loop(
                 VideoCodec::H265 => parse_h265_config(&nals),
             };
             if let Some(native) = native.as_deref_mut() {
+                if !configured {
+                    configured = true;
+                    picture_deadline = Some(Instant::now() + NATIVE_PICTURE_TIMEOUT);
+                }
                 let sets = parameter_sets(&nals, codec);
                 let refs: Vec<&[u8]> = sets.iter().map(Vec::as_slice).collect();
                 if let Err(e) = native.configure(codec, &refs) {
@@ -271,7 +265,6 @@ async fn forward_loop(
                 description: base64::engine::general_purpose::STANDARD.encode(&desc),
             });
         } else {
-            first_packet.get_or_insert_with(Instant::now);
             let avcc = nals_to_avcc(&data, codec);
             if let Some(native) = native.as_deref_mut() {
                 if let Err(e) = native.decode(&avcc, pts, recv_ms, capture_ms) {
@@ -294,6 +287,35 @@ async fn forward_loop(
                 capture_ms,
             });
         }
+    }
+}
+
+/// Fills `buf`, calling `late` once if the deadline passes, even while the phone sends nothing.
+async fn read_with_deadline(
+    reader: &mut (impl AsyncRead + Unpin),
+    buf: &mut [u8],
+    deadline: &mut Option<Instant>,
+    late: impl FnOnce(),
+) -> std::io::Result<()> {
+    let read = reader.read_exact(buf);
+    tokio::pin!(read);
+    if let Some(at) = *deadline {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(at.into()) => {
+                *deadline = None;
+                late();
+            }
+            result = &mut read => return result.map(|_| ()),
+        }
+    }
+    read.await.map(|_| ())
+}
+
+fn check_picture(native: Option<&mut NativeVideo>, channel: &Channel<FrameEvent>) {
+    if native.is_some_and(|native| !native.has_picture()) {
+        eprintln!("[native-video] no picture, switching to the web renderer");
+        let _ = channel.send(FrameEvent::NativeFailed);
     }
 }
 
@@ -524,4 +546,39 @@ fn nals_to_avcc(data: &[u8], codec: VideoCodec) -> Vec<u8> {
         out.extend_from_slice(nal);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_with_deadline;
+    use std::time::{Duration, Instant};
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn the_deadline_passes_during_a_silent_read_without_losing_bytes() {
+        let (mut phone, mut computer) = tokio::io::duplex(16);
+        let mut deadline = Some(Instant::now() + Duration::from_millis(50));
+        phone.write_all(&[1, 2]).await.unwrap();
+        let (late, was_late) = tokio::sync::oneshot::channel();
+        let writer = tokio::spawn(async move {
+            was_late.await.unwrap();
+            phone.write_all(&[3, 4]).await.unwrap();
+        });
+        let mut buf = [0u8; 4];
+        read_with_deadline(&mut computer, &mut buf, &mut deadline, || late.send(()).unwrap()).await.unwrap();
+        writer.await.unwrap();
+        assert_eq!(buf, [1, 2, 3, 4]);
+        assert!(deadline.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_read_before_the_deadline_keeps_it() {
+        let (mut phone, mut computer) = tokio::io::duplex(16);
+        let mut deadline = Some(Instant::now() + Duration::from_secs(60));
+        phone.write_all(&[7]).await.unwrap();
+        let mut buf = [0u8; 1];
+        read_with_deadline(&mut computer, &mut buf, &mut deadline, || panic!("not late")).await.unwrap();
+        assert_eq!(buf, [7]);
+        assert!(deadline.is_some());
+    }
 }
