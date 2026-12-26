@@ -859,9 +859,9 @@ export function useConnection(opts: UseConnectionOptions) {
   }, [opts.onRecordEvent, showToast]);
 
   const copyFromPhone = useCallback(async (cut = false) => {
+    opts.onRecordEvent?.({ type: "copy", cut });
     try {
       await invoke("copy_selection", { cut });
-      opts.onRecordEvent?.({ type: "copy", cut });
     } catch (e) {
       showToast("Could not copy from the phone", "error", { detail: `${e}` });
     }
