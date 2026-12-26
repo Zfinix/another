@@ -123,7 +123,9 @@ export interface PerfStats {
 export type MacroEvent =
   | { type: "touch"; action: string; x: number; y: number }
   | { type: "text"; text: string }
-  | { type: "key"; keycode: number; action: string }
+  | { type: "key"; keycode: number; action: string; meta?: number }
+  | { type: "copy"; cut: boolean }
+  | { type: "pinch"; action: string; fingers: [[number, number], [number, number]] }
   | { type: "scroll"; x: number; y: number; dx: number; dy: number }
   | { type: "button"; button: string }
   | { type: "wait"; ms: number };

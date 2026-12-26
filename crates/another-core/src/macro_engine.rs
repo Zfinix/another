@@ -13,7 +13,16 @@ pub enum MacroEvent {
     #[serde(rename = "text")]
     Text { text: String },
     #[serde(rename = "key")]
-    Key { keycode: u32, action: String },
+    Key {
+        keycode: u32,
+        action: String,
+        #[serde(default)]
+        meta: u32,
+    },
+    #[serde(rename = "copy")]
+    Copy { cut: bool },
+    #[serde(rename = "pinch")]
+    Pinch { action: String, fingers: [(f64, f64); 2] },
     #[serde(rename = "scroll")]
     Scroll { x: f64, y: f64, dx: f64, dy: f64 },
     #[serde(rename = "button")]
@@ -97,8 +106,17 @@ pub async fn play_events(
             MacroEvent::Text { text } => {
                 control::type_text(socket, text).await?;
             }
-            MacroEvent::Key { keycode, action } => {
-                control::inject_keycode(socket, action, *keycode, 0, 0).await?;
+            MacroEvent::Key { keycode, action, meta } => {
+                control::inject_keycode(socket, action, *keycode, 0, *meta).await?;
+            }
+            MacroEvent::Copy { cut } => {
+                control::copy_selection(socket, *cut).await?;
+            }
+            MacroEvent::Pinch { action, fingers } => {
+                let fingers = fingers.map(|(x, y)| {
+                    ((x * screen_w as f64) as u32, (y * screen_h as f64) as u32)
+                });
+                control::inject_pinch(socket, action, fingers, screen_w as u16, screen_h as u16).await?;
             }
             MacroEvent::Scroll { x, y, dx, dy } => {
                 let px = (*x * screen_w as f64) as u32;
@@ -136,4 +154,29 @@ pub async fn play_events(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Macro, MacroEvent};
+
+    #[test]
+    fn keys_saved_before_modifiers_still_load() {
+        let saved = r#"{"name":"Old","events":[{"timestamp_ms":5,"event":{"type":"key","keycode":66,"action":"down"}}]}"#;
+        let loaded: Macro = serde_json::from_str(saved).unwrap();
+        assert!(matches!(loaded.events[0].event, MacroEvent::Key { keycode: 66, meta: 0, .. }));
+    }
+
+    #[test]
+    fn loads_the_editing_events_the_app_records() {
+        let saved = r#"[
+            {"type":"key","keycode":29,"action":"down","meta":12288},
+            {"type":"copy","cut":true},
+            {"type":"pinch","action":"move","fingers":[[0.5,0.4],[0.5,0.6]]}
+        ]"#;
+        let events: Vec<MacroEvent> = serde_json::from_str(saved).unwrap();
+        assert!(matches!(events[0], MacroEvent::Key { keycode: 29, meta: 12288, .. }));
+        assert!(matches!(events[1], MacroEvent::Copy { cut: true }));
+        assert!(matches!(events[2], MacroEvent::Pinch { fingers: [(0.5, 0.4), (0.5, 0.6)], .. }));
+    }
 }

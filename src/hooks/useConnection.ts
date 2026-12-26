@@ -772,8 +772,9 @@ export function useConnection(opts: UseConnectionOptions) {
   const wheelPinch = useRef<{ center: Point; scale: number; end: ReturnType<typeof setTimeout> | undefined } | null>(null);
 
   const sendPinch = useCallback((action: string, fingers: Fingers) => {
+    opts.onRecordEvent?.({ type: "pinch", action, fingers });
     invoke("send_pinch", { action, fingers }).catch(() => { });
-  }, []);
+  }, [opts.onRecordEvent]);
 
   /** Chromium and WebKitGTK report a trackpad pinch as wheel events with Ctrl held, without a start or an end. */
   const pinchWithWheel = (center: Point, deltaY: number) => {
@@ -860,17 +861,22 @@ export function useConnection(opts: UseConnectionOptions) {
   const copyFromPhone = useCallback(async (cut = false) => {
     try {
       await invoke("copy_selection", { cut });
+      opts.onRecordEvent?.({ type: "copy", cut });
     } catch (e) {
       showToast("Could not copy from the phone", "error", { detail: `${e}` });
     }
-  }, [showToast]);
+  }, [opts.onRecordEvent, showToast]);
 
-  const selectAll = useCallback(async () => {
+  const pressKey = useCallback(async (keycode: number, meta = 0) => {
+    opts.onRecordEvent?.({ type: "key", keycode, action: "down", meta });
+    opts.onRecordEvent?.({ type: "key", keycode, action: "up", meta });
     try {
-      await invoke("send_key", { keycode: KEYCODE_A, action: "down", meta: META_CTRL });
-      await invoke("send_key", { keycode: KEYCODE_A, action: "up", meta: META_CTRL });
+      await invoke("send_key", { keycode, action: "down", meta });
+      await invoke("send_key", { keycode, action: "up", meta });
     } catch { }
-  }, []);
+  }, [opts.onRecordEvent]);
+
+  const selectAll = useCallback(() => pressKey(KEYCODE_A, META_CTRL), [pressKey]);
 
   const composingRef = useRef(false);
 
@@ -898,13 +904,7 @@ export function useConnection(opts: UseConnectionOptions) {
         Escape: 111, Tab: 61,
       };
       const keycode = keyMap[e.key];
-      if (keycode) {
-        opts.onRecordEvent?.({ type: "key", keycode, action: "down" });
-        try {
-          await invoke("send_key", { keycode, action: "down" });
-          await invoke("send_key", { keycode, action: "up" });
-        } catch { }
-      }
+      if (keycode) await pressKey(keycode);
     }
   };
 
