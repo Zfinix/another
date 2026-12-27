@@ -441,6 +441,12 @@ pub fn ps5_mute(window: WebviewWindow, muted: bool) {
     send(window.label(), format!("mute {}", u8::from(muted)));
 }
 
+/// Sends the controller's microphone, or this Mac's, to the PS5.
+#[tauri::command]
+pub fn ps5_mic(window: WebviewWindow, on: bool) {
+    send(window.label(), format!("mic {}", u8::from(on)));
+}
+
 /// Keeps the controller and keyboard away from the game while their buttons are being changed.
 #[tauri::command]
 pub fn ps5_pause_input(window: WebviewWindow, paused: bool) {

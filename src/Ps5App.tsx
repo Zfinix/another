@@ -45,6 +45,9 @@ const PHASE_LABEL: Record<Exclude<Phase, "live" | "failed">, string> = {
 };
 const BOUNDS_SAVE_MS = 400;
 const TAP_MS = 120;
+const NOTICE_MS = 4000;
+/** Everyday speech peaks far below full volume. */
+const SPEECH_PEAK = 0.25;
 const SMOOTH_KEY = "ps5_smooth";
 
 /** One PS5's window. The picture is a native layer behind the page; the helper plays the sound and reads the controller. */
@@ -60,6 +63,9 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   const { keys } = usePs5Keys();
   const [showStats, setShowStats] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [mic, setMic] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [notice, setNotice] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
   const [controller, setController] = useState("");
   const [passcode, setPasscode] = useState<{ incorrect: boolean } | null>(null);
@@ -84,6 +90,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     setReason("");
     setStats(null);
     setPace(null);
+    setMic(false);
     const onFrame = new Channel<FrameMessage>();
     onFrame.onmessage = (message) => latest(() => {
       if (message.event === "native_size") {
@@ -104,6 +111,11 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
         setPasscode(null);
         setPhase((now) => (now === "live" ? now : "starting"));
       } else if (message.event === "controller") setController(message.name);
+      else if (message.event === "mic") {
+        setMic(message.on);
+        setMicLevel(0);
+        setNotice(message.error ?? "");
+      } else if (message.event === "mic_level") setMicLevel(message.level);
       else if (message.event === "login_pin") setPasscode({ incorrect: message.incorrect });
       else if (message.event === "quit") fail(message.reason || "The stream ended");
     });
@@ -147,6 +159,16 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     });
   }, []);
 
+  const toggleMic = useCallback(() => {
+    if (phase === "live") invoke("ps5_mic", { on: !mic }).catch(() => { });
+  }, [phase, mic]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   useEffect(() => {
     invoke<boolean>("ps5_can_smooth").then(setCanSmooth).catch(() => { });
     return onStored(SMOOTH_KEY, (value) => setSmooth(value === "true"));
@@ -177,6 +199,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     const shortcuts: Record<string, () => void> = {
       f: toggleFullscreen,
       m: toggleMute,
+      t: toggleMic,
       j: toggleSmooth,
       k: () => setMapping(true),
       i: () => setShowStats((on) => !on),
@@ -209,7 +232,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("blur", release);
     };
-  }, [toggleFullscreen, toggleMute, toggleSmooth, mapping, keys]);
+  }, [toggleFullscreen, toggleMute, toggleMic, toggleSmooth, mapping, keys]);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -257,6 +280,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
           <button type="button" className="icon-button" aria-label="Controller" title="Controller (⌘K)" onClick={() => setMapping(true)}><Icon name="gamesOn" /></button>
           {canSmooth && <button type="button" className={smooth ? "icon-button on" : "icon-button"} aria-label="Smooth motion" aria-pressed={smooth} title="Smooth motion (⌘J). Adds in-between frames and a little delay" onClick={toggleSmooth}><Icon name="sparkle" /></button>}
           <button type="button" className="icon-button" aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute (⌘M)" : "Mute (⌘M)"} onClick={toggleMute}><Icon name={muted ? "speakerMute" : "speaker"} /></button>
+          <button type="button" className={mic ? "icon-button on" : "icon-button"} aria-label="Microphone" aria-pressed={mic} disabled={phase !== "live"} title={mic ? "Turn off microphone (⌘T)" : "Turn on microphone (⌘T)"} style={mic ? { boxShadow: `0 0 0 ${(Math.min(1, micLevel / SPEECH_PEAK) * 4).toFixed(1)}px color-mix(in srgb, var(--live) 60%, transparent)`, transition: "box-shadow 100ms linear" } : undefined} onClick={toggleMic}><Icon name={mic ? "mic" : "micOff"} /></button>
           <button type="button" className={showStats ? "icon-button on" : "icon-button"} aria-label="Stream stats" title="Stream stats (⌘I)" onClick={() => setShowStats((on) => !on)}><Icon name={showStats ? "statsOn" : "stats"} /></button>
           <button type="button" className="icon-button" aria-label="Full screen" title="Full screen (⌘F)" onClick={toggleFullscreen}><Icon name="desktopOn" /></button>
         </div>
@@ -303,6 +327,11 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
                 <span style={{ color: "#9f9fa9" }}>wait</span><span className="text-right">{pace.wait_ms.toFixed(1)} ms</span>
               </>
             )}
+          </div>
+        )}
+        {notice && phase === "live" && (
+          <div className="absolute inset-x-0 flex justify-center pointer-events-none" style={{ bottom: 24 }}>
+            <div className="glass toast t-dark rise" role="status" style={{ padding: "12px 16px", color: "#fcfcfc" }}>{notice}</div>
           </div>
         )}
       </div>

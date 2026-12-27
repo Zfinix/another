@@ -5,9 +5,12 @@
 // stdout, except for `stream`, which writes video packets to stdout and JSON events to stderr.
 
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <CoreAudio/CoreAudio.h>
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
+#import <IOKit/hid/IOHIDManager.h>
 
 #include <arpa/inet.h>
 #include <curl/curl.h>
@@ -16,9 +19,11 @@
 #include <stdatomic.h>
 #include <sys/socket.h>
 #include <time.h>
+#include <zlib.h>
 
 #include <chiaki/discovery.h>
 #include <chiaki/opusdecoder.h>
+#include <chiaki/opusencoder.h>
 #include <chiaki/regist.h>
 #include <chiaki/session.h>
 
@@ -617,6 +622,330 @@ static void watch_picture(void)
 	}
 }
 
+#pragma mark - Microphone
+
+#define MIC_RATE 48000
+#define MIC_FRAME 480
+#define MIC_BUFFERS 4
+#define MIC_LEVEL_FRAMES 10
+
+// Only the capture thread touches these while the microphone is on.
+static ChiakiOpusEncoder mic_encoder;
+static int16_t mic_frame[MIC_FRAME * 2];
+static size_t mic_filled;
+static int mic_peak;
+static int mic_level_frames;
+
+// Only the main thread touches these.
+static AudioQueueRef mic_queue;
+static NSString *mic_device;
+static bool mic_wanted;
+static bool mic_connected;
+
+static void show_mute_light(bool lit);
+
+static AudioObjectPropertyAddress audio_property(AudioObjectPropertySelector selector, AudioObjectPropertyScope scope)
+{
+	return (AudioObjectPropertyAddress){ selector, scope, kAudioObjectPropertyElementMain };
+}
+
+static NSString *audio_device_text(AudioObjectID device, AudioObjectPropertySelector selector)
+{
+	AudioObjectPropertyAddress address = audio_property(selector, kAudioObjectPropertyScopeGlobal);
+	CFStringRef text = NULL;
+	UInt32 size = sizeof(text);
+	if(AudioObjectGetPropertyData(device, &address, 0, NULL, &size, &text) != noErr || !text)
+		return @"";
+	return CFBridgingRelease(text);
+}
+
+/// The controller's own microphone, which a Mac only sees over USB, or else the Mac's chosen one.
+static AudioObjectID find_mic(void)
+{
+	AudioObjectPropertyAddress address = audio_property(kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal);
+	AudioObjectID devices[64];
+	UInt32 size = sizeof(devices);
+	if(AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, NULL, &size, devices) == noErr)
+	{
+		for(UInt32 i = 0; i < size / sizeof(devices[0]); i++)
+		{
+			AudioObjectPropertyAddress streams = audio_property(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput);
+			UInt32 streams_size = 0;
+			if(AudioObjectGetPropertyDataSize(devices[i], &streams, 0, NULL, &streams_size) != noErr || !streams_size)
+				continue;
+			if([audio_device_text(devices[i], kAudioObjectPropertyName) containsString:@"DualSense"])
+				return devices[i];
+		}
+	}
+	AudioObjectID device = kAudioObjectUnknown;
+	size = sizeof(device);
+	address = audio_property(kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal);
+	AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, NULL, &size, &device);
+	return device;
+}
+
+static void send_mic_frame(void)
+{
+	ChiakiStreamConnection *stream = &session.stream_connection;
+	if(chiaki_mutex_lock(&stream->feedback_sender_mutex) != CHIAKI_ERR_SUCCESS)
+		return;
+	// The library frees the stream only after it clears this.
+	if(stream->feedback_sender_active)
+		chiaki_opus_encoder_frame(mic_frame, &mic_encoder);
+	chiaki_mutex_unlock(&stream->feedback_sender_mutex);
+}
+
+/// The PS5 takes stereo in frames of 10 ms.
+static void take_mic_samples(const int16_t *samples, size_t count)
+{
+	for(size_t i = 0; i < count; i++)
+	{
+		mic_peak = MAX(mic_peak, abs(samples[i]));
+		mic_frame[mic_filled * 2] = mic_frame[mic_filled * 2 + 1] = samples[i];
+		if(++mic_filled == MIC_FRAME)
+		{
+			mic_filled = 0;
+			send_mic_frame();
+			if(++mic_level_frames == MIC_LEVEL_FRAMES)
+			{
+				emit(@{ @"event" : @"mic_level", @"level" : @(mic_peak / 32768.0) });
+				mic_level_frames = mic_peak = 0;
+			}
+		}
+	}
+}
+
+static void on_mic(void *user, AudioQueueRef queue, AudioQueueBufferRef buffer, const AudioTimeStamp *time, UInt32 packets, const AudioStreamPacketDescription *descriptions)
+{
+	take_mic_samples(buffer->mAudioData, buffer->mAudioDataByteSize / sizeof(int16_t));
+	AudioQueueEnqueueBuffer(queue, buffer, 0, NULL);
+}
+
+static void stop_mic(void)
+{
+	if(!mic_queue)
+		return;
+	AudioQueueStop(mic_queue, true);
+	AudioQueueDispose(mic_queue, true);
+	mic_queue = NULL;
+	mic_device = nil;
+}
+
+static bool record_mic(AudioObjectID device)
+{
+	stop_mic();
+	AudioStreamBasicDescription format = {
+		.mSampleRate = MIC_RATE,
+		.mFormatID = kAudioFormatLinearPCM,
+		.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+		.mBytesPerPacket = sizeof(int16_t),
+		.mFramesPerPacket = 1,
+		.mBytesPerFrame = sizeof(int16_t),
+		.mChannelsPerFrame = 1,
+		.mBitsPerChannel = 16,
+	};
+	if(AudioQueueNewInput(&format, on_mic, NULL, NULL, NULL, 0, &mic_queue) != noErr)
+	{
+		mic_queue = NULL;
+		return false;
+	}
+	mic_device = audio_device_text(device, kAudioDevicePropertyDeviceUID);
+	CFStringRef uid = (__bridge CFStringRef)mic_device;
+	mic_filled = 0;
+	mic_level_frames = mic_peak = 0;
+	bool ready = AudioQueueSetProperty(mic_queue, kAudioQueueProperty_CurrentDevice, &uid, sizeof(uid)) == noErr;
+	for(int i = 0; ready && i < MIC_BUFFERS; i++)
+	{
+		AudioQueueBufferRef buffer;
+		ready = AudioQueueAllocateBuffer(mic_queue, MIC_FRAME * sizeof(int16_t), &buffer) == noErr && AudioQueueEnqueueBuffer(mic_queue, buffer, 0, NULL) == noErr;
+	}
+	if(ready && AudioQueueStart(mic_queue, NULL) == noErr)
+		return true;
+	stop_mic();
+	return false;
+}
+
+/// Tells the PS5 whether to listen. Returns whether there is a game to talk to.
+static bool tell_console_mic(bool on)
+{
+	os_unfair_lock_lock(&input_lock);
+	bool live = session_live && atomic_load(&last_frame) >= 0;
+	if(live)
+	{
+		if(on && !mic_connected)
+		{
+			ChiakiAudioHeader header;
+			chiaki_audio_header_set(&header, 2, 16, MIC_RATE, MIC_FRAME);
+			chiaki_opus_encoder_init(&mic_encoder, &chiaki_logger);
+			chiaki_opus_encoder_header(&header, &mic_encoder, &session);
+			chiaki_session_connect_microphone(&session);
+			mic_connected = true;
+		}
+		// The library's flag is whether the microphone was muted until now.
+		chiaki_session_toggle_microphone(&session, on);
+	}
+	os_unfair_lock_unlock(&input_lock);
+	return live;
+}
+
+static void mic_failed(NSString *reason)
+{
+	mic_wanted = false;
+	show_mute_light(true);
+	stop_mic();
+	if(mic_connected)
+		tell_console_mic(false);
+	emit(@{ @"event" : @"mic", @"on" : @NO, @"error" : reason });
+}
+
+static void start_mic(void)
+{
+	AudioObjectID device = find_mic();
+	if(device == kAudioObjectUnknown)
+		return mic_failed(@"This Mac has no microphone");
+	if(!tell_console_mic(true))
+		return mic_failed(@"The game has not started yet");
+	if(!record_mic(device))
+		return mic_failed(@"Could not start the microphone");
+	emit(@{ @"event" : @"mic", @"on" : @YES, @"name" : audio_device_text(device, kAudioObjectPropertyName) });
+}
+
+static void set_mic(bool on)
+{
+	mic_wanted = on;
+	show_mute_light(!on);
+	if(!on)
+	{
+		stop_mic();
+		if(mic_connected)
+			tell_console_mic(false);
+		emit(@{ @"event" : @"mic", @"on" : @NO });
+		return;
+	}
+	[AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if(!mic_wanted)
+				return;
+			if(granted)
+				start_mic();
+			else
+				mic_failed(@"Allow the microphone for Another in System Settings, under Privacy & Security");
+		});
+	}];
+}
+
+/// Moves to the controller's microphone when it is plugged in, and away when it goes.
+static void watch_mics(void)
+{
+	AudioObjectPropertySelector changes[] = { kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice };
+	for(size_t i = 0; i < sizeof(changes) / sizeof(changes[0]); i++)
+	{
+		AudioObjectPropertyAddress address = audio_property(changes[i], kAudioObjectPropertyScopeGlobal);
+		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &address, dispatch_get_main_queue(), ^(UInt32 count, const AudioObjectPropertyAddress *addresses) {
+			if(mic_queue && ![audio_device_text(find_mic(), kAudioDevicePropertyDeviceUID) isEqualToString:mic_device])
+				start_mic();
+		});
+	}
+}
+
+#pragma mark - Mute button
+
+#define SONY 0x054c
+#define DUALSENSE 0x0ce6
+#define DUALSENSE_EDGE 0x0df2
+#define USB_REPORT 0x01
+#define BLUETOOTH_REPORT 0x31
+#define MUTE_PRESSED 0x04
+
+// Only the main thread touches these. GameController leaves out the mute button, so it is read here.
+static IOHIDDeviceRef mute_device;
+static uint8_t mute_report[128];
+static bool mute_down;
+
+static size_t fill_light_report(uint8_t report[78], bool bluetooth, bool lit)
+{
+	static uint8_t sequence;
+	memset(report, 0, 78);
+	uint8_t *state = report + (bluetooth ? 3 : 1);
+	state[1] = 0x01 | 0x02; // sets the mute light, and whether the controller silences its own microphone
+	state[8] = lit;
+	if(!bluetooth)
+	{
+		report[0] = 0x02;
+		return 48;
+	}
+	report[0] = BLUETOOTH_REPORT;
+	report[1] = (uint8_t)(sequence++ << 4);
+	report[2] = 0x10;
+	uint8_t header = 0xa2;
+	uint32_t check = CFSwapInt32HostToLittle((uint32_t)crc32(crc32(0, &header, 1), report, 74));
+	memcpy(report + 74, &check, sizeof(check));
+	return 78;
+}
+
+/// The controller's orange light, on while the microphone is off.
+static void show_mute_light(bool lit)
+{
+	if(!mute_device)
+		return;
+	CFTypeRef transport = IOHIDDeviceGetProperty(mute_device, CFSTR(kIOHIDTransportKey));
+	uint8_t report[78];
+	size_t size = fill_light_report(report, transport && CFEqual(transport, CFSTR("Bluetooth")), lit);
+	IOHIDDeviceSetReport(mute_device, kIOHIDReportTypeOutput, report[0], report, (CFIndex)size);
+}
+
+static bool reads_mute(uint32_t id, const uint8_t *report, CFIndex size)
+{
+	CFIndex at = id == BLUETOOTH_REPORT ? 11 : 10;
+	return size > at && (report[at] & MUTE_PRESSED);
+}
+
+static void on_mute_report(void *user, IOReturn result, void *sender, IOHIDReportType type, uint32_t id, uint8_t *report, CFIndex size)
+{
+	if(id != USB_REPORT && id != BLUETOOTH_REPORT)
+		return;
+	bool down = reads_mute(id, report, size);
+	if(down == mute_down)
+		return;
+	mute_down = down;
+	os_unfair_lock_lock(&input_lock);
+	bool ours = focused && !paused && session_live && atomic_load(&last_frame) >= 0;
+	os_unfair_lock_unlock(&input_lock);
+	if(down && ours)
+		set_mic(!mic_wanted);
+}
+
+static void mute_device_added(void *user, IOReturn result, void *sender, IOHIDDeviceRef device)
+{
+	mute_device = device;
+	mute_down = false;
+	IOHIDDeviceRegisterInputReportCallback(device, mute_report, sizeof(mute_report), on_mute_report, NULL);
+	show_mute_light(!mic_wanted);
+}
+
+static void mute_device_removed(void *user, IOReturn result, void *sender, IOHIDDeviceRef device)
+{
+	if(mute_device == device)
+		mute_device = NULL;
+}
+
+static void watch_mute_button(void)
+{
+	static IOHIDManagerRef manager;
+	manager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
+	NSArray *controllers = @[
+		@{ @kIOHIDVendorIDKey : @SONY, @kIOHIDProductIDKey : @DUALSENSE },
+		@{ @kIOHIDVendorIDKey : @SONY, @kIOHIDProductIDKey : @DUALSENSE_EDGE },
+	];
+	IOHIDManagerSetDeviceMatchingMultiple(manager, (__bridge CFArrayRef)controllers);
+	IOHIDManagerRegisterDeviceMatchingCallback(manager, mute_device_added, NULL);
+	IOHIDManagerRegisterDeviceRemovalCallback(manager, mute_device_removed, NULL);
+	IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), kCFRunLoopCommonModes);
+	IOHIDManagerOpen(manager, kIOHIDOptionsTypeNone);
+}
+
+#pragma mark - Session
+
 static void stop_session(void)
 {
 	atomic_store(&stopping, true);
@@ -638,6 +967,12 @@ static void read_commands(void)
 		if([parts[0] isEqualToString:@"mute"])
 		{
 			atomic_store(&muted, value.boolValue);
+			continue;
+		}
+		if([parts[0] isEqualToString:@"mic"])
+		{
+			bool on = value.boolValue;
+			dispatch_async(dispatch_get_main_queue(), ^{ set_mic(on); });
 			continue;
 		}
 		os_unfair_lock_lock(&input_lock);
@@ -781,6 +1116,8 @@ static int cmd_stream(void)
 	watch_controllers();
 	[NSThread detachNewThreadWithBlock:^{ read_commands(); }];
 	[NSThread detachNewThreadWithBlock:^{ watch_picture(); }];
+	watch_mics();
+	watch_mute_button();
 	NSThread *stream = [[NSThread alloc] initWithBlock:^{
 		run_stream(request);
 		exit(0);

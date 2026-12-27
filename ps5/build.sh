@@ -45,6 +45,6 @@ xcrun --sdk macosx clang -O2 -fobjc-arc -Wall -mmacosx-version-min=13.0 -o "$BUI
   "$LIB/third-party/nanopb/libprotobuf-nanopb.a" \
   "$BREW/lib/libopus.a" "$BREW/lib/libjson-c.a" "$BREW/lib/libminiupnpc.a" "$BREW/lib/libevent.a" \
   "$OPENSSL/lib/libssl.a" "$OPENSSL/lib/libcrypto.a" -lz \
-  -framework AppKit -framework AudioToolbox -framework CoreAudio -framework CoreServices -framework Foundation \
-  -framework GameController -framework Security -framework SystemConfiguration -framework CoreFoundation -Wl,-w
+  -framework AppKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework CoreServices -framework Foundation \
+  -framework GameController -framework IOKit -framework Security -framework SystemConfiguration -framework CoreFoundation -Wl,-w
 echo "$BUILD/another-ps5"

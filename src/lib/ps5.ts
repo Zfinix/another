@@ -20,6 +20,8 @@ export type Ps5Event =
   | { event: "waking" }
   | { event: "connected" }
   | { event: "controller"; name: string }
+  | { event: "mic"; on: boolean; name?: string; error?: string }
+  | { event: "mic_level"; level: number }
   | { event: "login_pin"; incorrect: boolean }
   | { event: "quit"; reason: string };
 

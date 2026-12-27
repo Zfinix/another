@@ -331,6 +331,7 @@ pub fn run() {
             ps5::ps5_connect,
             ps5::ps5_keys,
             ps5::ps5_mute,
+            ps5::ps5_mic,
             ps5::ps5_pause_input,
             ps5::ps5_can_smooth,
             ps5::ps5_smooth,

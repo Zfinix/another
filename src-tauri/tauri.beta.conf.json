@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "version": "1.2.0-beta.1",
+  "version": "1.2.0-beta.2",
   "bundle": {
     "createUpdaterArtifacts": false,
     "externalBin": [

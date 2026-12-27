@@ -63,6 +63,7 @@
     ],
     "macOS": {
       "signingIdentity": "Developer ID Application",
+      "entitlements": "Entitlements.plist",
       "minimumSystemVersion": "10.15"
     },
     "externalBin": [
