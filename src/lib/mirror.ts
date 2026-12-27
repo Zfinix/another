@@ -8,6 +8,8 @@ export interface MirrorIdentity {
   model: string;
   brand: string;
   path: string;
+  /** Set when the window streams a PS5, to the console's ID. */
+  ps5?: string;
 }
 
 declare global {
@@ -70,7 +72,7 @@ export function saveMirrorBounds(serial: string, bounds: WindowBounds) {
 }
 
 /** Opens the phone's own window, or brings it forward when it is already open. */
-export function openMirror(identity: MirrorIdentity) {
+export function openMirror(identity: MirrorIdentity, size?: [number, number]) {
   const { serial, title, ...details } = identity;
-  return invoke("open_mirror", { serial, title, details, bounds: readMirrorBounds(serial) });
+  return invoke("open_mirror", { serial, title, details, bounds: readMirrorBounds(serial), size });
 }

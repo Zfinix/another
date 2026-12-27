@@ -2,6 +2,7 @@
 //! CALayer placed behind the transparent mirror canvas. Frames never pass through the webview, so
 //! there is no WebSocket, no WebCodecs and no canvas draw between the decoder and the screen.
 
+use crate::paced_video::{self, Presenter};
 use crate::video::{FrameEvent, VideoCodec};
 use anyhow::{anyhow, Result};
 use objc2::rc::Retained;
@@ -13,7 +14,8 @@ use objc2_core_media::{
     CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionCreateFromHEVCParameterSets,
 };
 use objc2_core_video::{
-    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA, CVImageBuffer,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVImageBuffer,
     CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
     CVPixelBufferGetIOSurface, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
     CVPixelBufferUnlockBaseAddress,
@@ -41,7 +43,7 @@ const PROBE_REGION: usize = 16;
 const PROBE_THRESHOLD: f64 = 25.0;
 const BYTES_PER_PIXEL: usize = 4;
 
-struct SendLayer(Retained<CALayer>);
+pub(crate) struct SendLayer(pub(crate) Retained<CALayer>);
 unsafe impl Send for SendLayer {}
 unsafe impl Sync for SendLayer {}
 
@@ -87,6 +89,7 @@ struct Stats {
 
 struct FrameContext {
     started: Instant,
+    pts: u64,
     capture_ms: Option<f64>,
 }
 
@@ -98,12 +101,14 @@ fn epoch_ms() -> f64 {
 }
 
 struct DecodeContext {
+    label: String,
     layer: Arc<SendLayer>,
     channel: Channel<FrameEvent>,
     stats: Mutex<Stats>,
     shown: Mutex<VecDeque<CFRetained<CVPixelBuffer>>>,
     size: Mutex<(usize, usize)>,
     probe: Mutex<Option<Probe>>,
+    presenter: Option<Presenter>,
 }
 
 // The pixel buffers are only touched behind the mutexes above, and CoreFoundation retain and
@@ -121,7 +126,8 @@ pub struct NativeVideo {
 unsafe impl Send for NativeVideo {}
 
 impl NativeVideo {
-    pub fn attach(window: WebviewWindow, channel: Channel<FrameEvent>) -> Result<Self> {
+    /// `paced` shows frames evenly, in step with the screen, instead of the moment they decode.
+    pub fn attach(window: WebviewWindow, channel: Channel<FrameEvent>, paced: bool) -> Result<Self> {
         let (tx, rx) = std::sync::mpsc::channel();
         window
             .with_webview(move |webview| {
@@ -148,13 +154,22 @@ impl NativeVideo {
         }
         reposition(&label);
 
+        let presenter = if paced {
+            Presenter::start(&window, layer.clone())
+                .map_err(|e| eprintln!("[native-video] no frame pacing: {}", e))
+                .ok()
+        } else {
+            None
+        };
         let context = Arc::new(DecodeContext {
+            label: label.clone(),
             layer,
             channel,
             stats: Mutex::new(Stats::default()),
             shown: Mutex::new(VecDeque::with_capacity(KEPT_PIXEL_BUFFERS + 1)),
             size: Mutex::new((0, 0)),
             probe: Mutex::new(None),
+            presenter,
         });
         if let Ok(mut active) = ACTIVE.lock() {
             active.insert(label, Arc::downgrade(&context));
@@ -171,7 +186,7 @@ impl NativeVideo {
     pub fn configure(&mut self, codec: VideoCodec, parameter_sets: &[&[u8]]) -> Result<()> {
         self.invalidate();
         let format = unsafe { create_format(codec, parameter_sets)? };
-        let session = unsafe { create_session(&format, Arc::as_ptr(&self.context))? };
+        let session = unsafe { create_session(&format, &self.context)? };
         self.format = Some(format);
         self.session = Some(session);
         Ok(())
@@ -185,6 +200,7 @@ impl NativeVideo {
         let sample = unsafe { create_sample(avcc, format)? };
         let started = Box::into_raw(Box::new(FrameContext {
             started: Instant::now(),
+            pts,
             capture_ms,
         }));
         let mut info = VTDecodeInfoFlags::empty();
@@ -198,7 +214,10 @@ impl NativeVideo {
 
     /// Whether any picture has been decoded and put on screen.
     pub fn has_picture(&self) -> bool {
-        self.context.shown.lock().is_ok_and(|shown| !shown.is_empty())
+        match &self.context.presenter {
+            Some(presenter) => presenter.has_picture(),
+            None => self.context.shown.lock().is_ok_and(|shown| !shown.is_empty()),
+        }
     }
 
     fn record_packet(&self, bytes: usize, pts: u64, recv_ms: f64, capture_ms: Option<f64>) {
@@ -292,6 +311,17 @@ pub fn arm_probe(label: &str, x: f64, y: f64) -> Result<Receiver<Instant>> {
 
 fn active_context(label: &str) -> Option<Arc<DecodeContext>> {
     ACTIVE.lock().ok().and_then(|active| active.get(label).and_then(Weak::upgrade))
+}
+
+/// Adds a generated frame between every two real ones in a paced window.
+pub fn set_smooth(label: &str, on: bool) {
+    if let Some(presenter) = active_context(label).as_ref().and_then(|context| context.presenter.as_ref()) {
+        presenter.set_smooth(on);
+    }
+}
+
+pub fn can_smooth() -> bool {
+    paced_video::can_smooth()
 }
 
 pub fn disarm_probe(label: &str) {
@@ -437,9 +467,13 @@ unsafe fn create_format(codec: VideoCodec, parameter_sets: &[&[u8]]) -> Result<C
 
 unsafe fn create_session(
     format: &CMFormatDescription,
-    context: *const DecodeContext,
+    context: &Arc<DecodeContext>,
 ) -> Result<CFRetained<VTDecompressionSession>> {
-    let pixel_format = CFNumber::new_i32(kCVPixelFormatType_32BGRA as i32);
+    let pixel_format = match context.presenter {
+        Some(_) => kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        None => kCVPixelFormatType_32BGRA,
+    };
+    let pixel_format = CFNumber::new_i32(pixel_format as i32);
     let surface_properties: CFRetained<CFDictionary<CFString, CFType>> = CFDictionary::from_slices(&[], &[]);
     let attributes: CFRetained<CFDictionary<CFString, CFType>> = CFDictionary::from_slices(
         &[kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferIOSurfacePropertiesKey],
@@ -447,7 +481,7 @@ unsafe fn create_session(
     );
     let callback = VTDecompressionOutputCallbackRecord {
         decompressionOutputCallback: Some(on_decoded),
-        decompressionOutputRefCon: context as *mut c_void,
+        decompressionOutputRefCon: Arc::as_ptr(context) as *mut c_void,
     };
     let mut session: *mut VTDecompressionSession = ptr::null_mut();
     let status = VTDecompressionSession::create(
@@ -522,13 +556,19 @@ unsafe extern "C-unwind" fn on_decoded(
     let Some(context) = (context as *const DecodeContext).as_ref() else {
         return;
     };
-    let Some(image) = NonNull::new(image) else {
+    if status != 0 && context.presenter.is_some() {
+        crate::ps5::refresh(&context.label);
+    }
+    let Some(image) = NonNull::new(image).filter(|_| status == 0) else {
         return;
     };
-    if status != 0 {
+    let pixel_buffer: CFRetained<CVPixelBuffer> = CFRetained::retain(image.cast());
+    if let Some(presenter) = &context.presenter {
+        presenter.show(&pixel_buffer, frame.as_ref().map_or(0, |f| f.pts));
+        context.record_size(&pixel_buffer);
+        context.record_frame(frame, epoch_ms());
         return;
     }
-    let pixel_buffer: CFRetained<CVPixelBuffer> = CFRetained::retain(image.cast());
     let Some(surface) = CVPixelBufferGetIOSurface(Some(&pixel_buffer)) else {
         return;
     };
@@ -555,27 +595,31 @@ unsafe extern "C-unwind" fn on_decoded(
         }
     }
 
-    let width = CVPixelBufferGetWidth(&pixel_buffer);
-    let height = CVPixelBufferGetHeight(&pixel_buffer);
+    context.record_size(&pixel_buffer);
     if let Ok(mut shown) = context.shown.lock() {
         shown.push_back(pixel_buffer);
         while shown.len() > KEPT_PIXEL_BUFFERS {
             shown.pop_front();
         }
     }
-    if let Ok(mut size) = context.size.lock() {
-        if *size != (width, height) {
-            *size = (width, height);
-            let _ = context.channel.send(FrameEvent::NativeSize {
-                width: width as u32,
-                height: height as u32,
-            });
-        }
-    }
     context.record_frame(frame, shown_epoch_ms);
 }
 
 impl DecodeContext {
+    fn record_size(&self, pixel_buffer: &CVPixelBuffer) {
+        let width = CVPixelBufferGetWidth(pixel_buffer);
+        let height = CVPixelBufferGetHeight(pixel_buffer);
+        if let Ok(mut size) = self.size.lock() {
+            if *size != (width, height) {
+                *size = (width, height);
+                let _ = self.channel.send(FrameEvent::NativeSize {
+                    width: width as u32,
+                    height: height as u32,
+                });
+            }
+        }
+    }
+
     fn record_frame(&self, frame: Option<FrameContext>, shown_epoch_ms: f64) {
         let Ok(mut stats) = self.stats.lock() else {
             return;
@@ -608,6 +652,16 @@ impl DecodeContext {
             screen_max_ms: stats.screen_ms_max,
             arrive_ms: if stats.arrive_samples > 0 { stats.arrive_ms_total / stats.arrive_samples as f64 } else { 0.0 },
         });
+        if let Some(presenter) = &self.presenter {
+            let pace = presenter.take_stats();
+            let _ = self.channel.send(FrameEvent::PaceStats {
+                shown_fps: (f64::from(pace.frames) / secs).round() as u32,
+                arrive_jitter_ms: pace.arrive_jitter * 1000.0,
+                shown_jitter_ms: pace.shown_jitter * 1000.0,
+                wait_ms: pace.wait * 1000.0,
+                smooth: presenter.is_generating(),
+            });
+        }
         let baseline = stats.lag_baseline;
         *stats = Stats {
             lag_baseline: baseline,

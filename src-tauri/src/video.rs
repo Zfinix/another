@@ -88,6 +88,14 @@ pub enum FrameEvent {
         screen_max_ms: f64,
         arrive_ms: f64,
     },
+    #[serde(rename = "pace_stats")]
+    PaceStats {
+        shown_fps: u32,
+        arrive_jitter_ms: f64,
+        shown_jitter_ms: f64,
+        wait_ms: f64,
+        smooth: bool,
+    },
 }
 
 /// Mirrors the native stream to the webview while a recording runs. Packets since the last key

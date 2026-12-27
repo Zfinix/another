@@ -84,7 +84,7 @@ pub async fn connect_device(
     let port = lease.port;
 
     let native = if settings.native_video {
-        match native_video::NativeVideo::attach(window.clone(), on_frame.clone()) {
+        match native_video::NativeVideo::attach(window.clone(), on_frame.clone(), false) {
             Ok(native) => Some(native),
             Err(e) => {
                 eprintln!("[native-video] falling back to the web renderer: {}", e);
@@ -1463,6 +1463,7 @@ pub async fn open_mirror(
     title: String,
     details: serde_json::Map<String, serde_json::Value>,
     bounds: Option<WindowBounds>,
+    size: Option<(f64, f64)>,
 ) -> Result<(), String> {
     let label = mirror_label(&serial);
     if let Some(window) = app.get_webview_window(&label) {
@@ -1482,7 +1483,10 @@ pub async fn open_mirror(
         .accept_first_mouse(true);
     builder = match bounds {
         Some(b) => builder.inner_size(b.width, b.height).position(b.x, b.y),
-        None => builder.inner_size(MIRROR_DEFAULT_SIZE.0, MIRROR_DEFAULT_SIZE.1).center(),
+        None => {
+            let (width, height) = size.unwrap_or(MIRROR_DEFAULT_SIZE);
+            builder.inner_size(width, height).center()
+        }
     };
     #[cfg(target_os = "macos")]
     {

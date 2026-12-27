@@ -211,3 +211,40 @@ html.native-video,html.native-video body{background:transparent}
 @keyframes slot-value-in{0%{opacity:0;transform:translateY(8px) scale(.8)}100%{opacity:1;transform:none}}
 @keyframes caret-blink{0%,70%,100%{opacity:1}20%,50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.input-otp__slot{transition:none}.input-otp__slot-value{animation:none}}
+.pad{position:relative;width:100%;--pad-ink:#a8a8ae}
+.pad svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.pad-shell{fill:#dfe2e9;stroke:var(--pad-ink);stroke-width:6;stroke-linejoin:round}
+.pad-grip{fill:#2d3036;stroke:var(--pad-ink);stroke-width:3;stroke-linejoin:round}
+.pad-light{fill:none;stroke:var(--accent);stroke-width:14;stroke-linecap:round}
+.pad-part{fill:#e6e9ee;stroke:#3f434b;stroke-width:4;cursor:pointer;transition:fill 80ms ease-out}
+.pad-trigger .pad-part{fill:#3a3d44;stroke:var(--pad-ink)}
+.pad-touch{stroke:var(--pad-ink)}
+.pad-well{fill:#25282d;stroke:#3f434b;stroke-width:4}
+.pad-stick{transition:transform 80ms ease-out}
+.pad-part.pad-cap{fill:#4a4d54;stroke:#15171a}
+.pad-dish{fill:#363a41;pointer-events:none}
+.pad-mark{fill:#3f434b;pointer-events:none}
+.pad-symbol{fill:none;stroke:#8e9097;stroke-width:5;pointer-events:none}
+.pad-holes{fill:#111316}
+.pad-ps{fill:#dfe2e9;font:700 34px var(--font-ui);text-anchor:middle;pointer-events:none}
+.pad-mute{fill:#4a4d54}
+.pad-line{fill:none;stroke:var(--pad-ink);stroke-width:3;pointer-events:none}
+.pad-line g{opacity:.35;transition:opacity 150ms ease-out}
+.pad-line circle{fill:var(--accent);stroke:none;opacity:0;transition:opacity 150ms ease-out}
+.pad-line g.active{opacity:1;stroke:var(--accent);stroke-width:5}
+.pad-line g.active circle{opacity:1}
+.pad .pad-part.hovered{fill:color-mix(in oklab,var(--accent) 35%,#e6e9ee)}
+.pad .pad-part.held,.pad .pad-part.editing{fill:var(--accent)}
+.pad-label{position:absolute;transform:translateY(-50%);display:flex;align-items:center;gap:10px}
+.pad-label--left{left:0;justify-content:flex-end}
+.pad-label--right{right:0;flex-direction:row-reverse;justify-content:flex-end}
+.pad-label--middle{left:50%;transform:translate(-50%,-50%);flex-direction:column;gap:4px}
+.pad-label .meta{white-space:nowrap;transition:color 150ms ease-out}
+.pad-label.active .meta{color:var(--foreground)}
+.pad-keys{display:flex;gap:4px}
+.pad-key{all:unset;box-sizing:border-box;cursor:pointer;min-width:24px;height:24px;padding:0 7px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:var(--default);color:var(--foreground);font-size:12px;font-weight:500;white-space:nowrap;transition:background-color 100ms ease-out}
+.t-light .pad-key:not(.held,.editing){background:var(--field);box-shadow:var(--field-shadow)}
+.pad-key:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pad .pad-key.hovered:not(.held,.editing){box-shadow:0 0 0 1.5px var(--accent)}
+.pad-key.held,.pad-key.editing{background:var(--accent);color:var(--accent-fg)}
+@media (prefers-reduced-motion:reduce){.pad-part,.pad-stick,.pad-key,.pad-line g,.pad-line circle,.pad-label .meta{transition:none}}

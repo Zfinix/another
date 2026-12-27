@@ -1,6 +1,8 @@
 mod audio;
 mod clipboard;
 mod commands;
+#[cfg(target_os = "macos")]
+mod controller_buttons;
 mod state;
 #[cfg(target_os = "macos")]
 mod native_video;
@@ -8,10 +10,15 @@ mod native_video;
 #[path = "native_video_stub.rs"]
 mod native_video;
 #[cfg(target_os = "macos")]
+mod paced_video;
+#[cfg(target_os = "macos")]
+mod pacing;
+#[cfg(target_os = "macos")]
 mod phone_notify;
 #[cfg(not(target_os = "macos"))]
 #[path = "phone_notify_stub.rs"]
 mod phone_notify;
+mod ps5;
 mod remote;
 mod stream_ws;
 mod video;
@@ -117,6 +124,7 @@ const MAIN_MIN: (f64, f64) = (720.0, 520.0);
 fn reset_after_page_load(webview: &Webview) {
     let label = webview.label().to_string();
     if label.starts_with(commands::MIRROR_LABEL_PREFIX) {
+        ps5::end(&label);
         native_video::detach(&label);
         video::set_record_feed(&label, false);
         let app = webview.app_handle().clone();
@@ -223,6 +231,7 @@ pub fn run() {
             let app = window.app_handle().clone();
             match event {
                 WindowEvent::Focused(true) => {
+                    ps5::focus(&label, true);
                     tauri::async_runtime::spawn(async move {
                         let state = app.state::<AppState>();
                         let sessions = state.sessions.lock().await;
@@ -231,7 +240,10 @@ pub fn run() {
                         state::apply_audio_focus(&sessions, focus.as_deref());
                     });
                 }
+                WindowEvent::Focused(false) => ps5::focus(&label, false),
                 WindowEvent::Destroyed => {
+                    ps5::end(&label);
+                    ps5::unwatch(&label);
                     native_video::forget(&label);
                     video::set_record_feed(&label, false);
                     tauri::async_runtime::spawn(async move {
@@ -310,6 +322,23 @@ pub fn run() {
             commands::close_mirror,
             commands::send_files,
             commands::set_record_feed,
+            ps5::ps5_consoles,
+            ps5::ps5_sign_in,
+            ps5::ps5_sign_in_url,
+            ps5::ps5_finish_sign_in,
+            ps5::ps5_pair,
+            ps5::ps5_forget,
+            ps5::ps5_connect,
+            ps5::ps5_keys,
+            ps5::ps5_mute,
+            ps5::ps5_pause_input,
+            ps5::ps5_can_smooth,
+            ps5::ps5_smooth,
+            ps5::ps5_watch_controller,
+            ps5::ps5_unwatch_controller,
+            ps5::ps5_login_pin,
+            ps5::ps5_sleep,
+            ps5::ps5_disconnect,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

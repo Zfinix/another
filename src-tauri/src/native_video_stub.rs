@@ -6,7 +6,7 @@ use tauri::WebviewWindow;
 pub struct NativeVideo;
 
 impl NativeVideo {
-    pub fn attach(_window: WebviewWindow, _channel: Channel<FrameEvent>) -> Result<Self> {
+    pub fn attach(_window: WebviewWindow, _channel: Channel<FrameEvent>, _paced: bool) -> Result<Self> {
         Err(anyhow!("Native video is only available on macOS"))
     }
 
@@ -34,3 +34,9 @@ pub fn arm_probe(_label: &str, _x: f64, _y: f64) -> Result<std::sync::mpsc::Rece
 }
 
 pub fn disarm_probe(_label: &str) {}
+
+pub fn set_smooth(_label: &str, _on: bool) {}
+
+pub fn can_smooth() -> bool {
+    false
+}

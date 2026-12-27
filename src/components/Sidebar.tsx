@@ -4,6 +4,7 @@ import { Icon } from "@/components/Icon";
 import { DeviceTile } from "@/components/DeviceTile";
 import { deviceKind, deviceMaker, deviceName, peerMaker, KIND_LABEL } from "@/lib/devices";
 import { isNetworkSerial } from "@/lib/utils";
+import type { Console } from "@/lib/ps5";
 import type { Device, TailnetPeer, View } from "../types";
 import { getDeviceNickname } from "../types";
 import logo from "../assets/logo.png";
@@ -19,6 +20,7 @@ export interface DeviceActions {
 interface SidebarProps {
   devices: Device[];
   tailnetPeers: TailnetPeer[];
+  consoles: Console[];
   view: View | null;
   onSelect: (view: View) => void;
   actions: DeviceActions;
@@ -38,6 +40,7 @@ function matches(query: string, ...values: string[]) {
 export function Sidebar({
   devices,
   tailnetPeers,
+  consoles,
   view,
   onSelect,
   actions,
@@ -66,6 +69,7 @@ export function Sidebar({
 
   const shownDevices = devices.filter((d) => matches(query, deviceName(d), d.serial));
   const shownPeers = tailnetPeers.filter((p) => matches(query, p.name, p.address));
+  const shownConsoles = consoles.filter((c) => matches(query, c.name, "PS5", c.host));
   const library = [
     { id: "macros" as const, label: "Macros", icon: "wandOn" as const, tone: "g-violet", count: macroCount, show: true },
     { id: "recordings" as const, label: "Recordings", icon: "recDot" as const, tone: "g-red", count: recordingCount, show: true },
@@ -165,6 +169,19 @@ export function Sidebar({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {shownConsoles.length > 0 && (
+          <div className="flex flex-col gap-0.5">
+            <div className="label">Consoles</div>
+            {shownConsoles.map((c) => (
+              <button key={c.id} type="button" className={view?.kind === "console" && view.id === c.id ? "item on" : "item"} onClick={() => onSelect({ kind: "console", id: c.id })}>
+                <span className={c.state === "offline" ? "gi logo g-blue gi--off" : "gi logo g-blue"}><Icon name="gamesOn" /></span>
+                <span className="flex-1 min-w-0 truncate text-left">{c.name}</span>
+                <span className="count">{c.paired ? "PS5" : "New"}</span>
+              </button>
+            ))}
           </div>
         )}
 

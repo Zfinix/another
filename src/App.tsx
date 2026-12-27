@@ -24,6 +24,11 @@ import { useUpdater } from "./hooks/useUpdater";
 import { useWindowDrag } from "./hooks/useWindowDrag";
 import { Sidebar, type DeviceActions } from "./components/Sidebar";
 import { DeviceView } from "./components/DeviceView";
+import { Ps5View } from "./components/Ps5View";
+import { Ps5Dialog } from "./components/Ps5Dialog";
+import { usePs5 } from "./hooks/usePs5";
+import { openPs5, type Console } from "./lib/ps5";
+import { cleanError } from "./lib/errors";
 import { EmptyState, TrustState, DisconnectedState } from "./components/StateViews";
 import { MacrosView } from "./components/MacrosView";
 import { RecordingsView, type RecordingFile } from "./components/RecordingsView";
@@ -97,6 +102,8 @@ function App() {
   const [settingsPane, setSettingsPane] = useState<SettingsPane>("stream");
   const [showCommandBar, setShowCommandBar] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
+  const [pairing, setPairing] = useState<Console | null>(null);
+  const ps5 = usePs5();
   const [settings, setSettings] = useState<Settings>(() => readJson("stream_settings", PRESETS.balanced));
   const [activePreset, setActivePreset] = useState(() => localStorage.getItem("active_preset") ?? "best");
   const [devSettings, setDevSettings] = useState<DevSettings>(() => readJson("dev_settings", DEFAULT_DEV_SETTINGS));
@@ -402,17 +409,27 @@ function App() {
 
   const selectedDevice = view?.kind === "device" ? devices.find((d) => d.serial === view.serial) ?? null : null;
   const selectedPeer = view?.kind === "tailnet" ? peers.find((p) => p.address === view.address) ?? null : null;
+  const selectedConsole = view?.kind === "console" ? ps5.consoles.find((c) => c.id === view.id) ?? null : null;
   const deviceFacts = useDeviceFacts(selectedDevice?.state === "device" ? selectedDevice.serial : null);
 
   useEffect(() => {
     if (!devicesLoaded) return;
     if (dropped && view?.kind === "device" && view.serial === dropped.device.serial) return;
-    const stillThere = view?.kind === "device" ? !!selectedDevice : view?.kind === "tailnet" ? !!selectedPeer : !!view;
+    const stillThere = view?.kind === "device" ? !!selectedDevice : view?.kind === "tailnet" ? !!selectedPeer : view?.kind === "console" ? !!selectedConsole : !!view;
     if (stillThere) return;
     if (devices[0]) setView({ kind: "device", serial: devices[0].serial });
     else if (sidebarPeers[0]) setView({ kind: "tailnet", address: sidebarPeers[0].address });
+    else if (ps5.consoles[0]) setView({ kind: "console", id: ps5.consoles[0].id });
     else setView(null);
-  }, [devicesLoaded, devices, sidebarPeers, view, selectedDevice, selectedPeer, dropped]);
+  }, [devicesLoaded, devices, sidebarPeers, ps5.consoles, view, selectedDevice, selectedPeer, selectedConsole, dropped]);
+
+  const playPs5 = (console: Console) => {
+    openPs5(console).catch((e) => showToast(`Could not open ${console.name}`, "error", { detail: cleanError(e) }));
+  };
+  const forgetPs5 = async (console: Console) => {
+    await invoke("ps5_forget", { id: console.id }).catch((e) => showToast(`Could not forget ${console.name}`, "error", { detail: cleanError(e) }));
+    ps5.refresh();
+  };
 
   const selectedMirroring = !!selectedDevice && !!mirrors[selectedDevice.serial];
   useEffect(() => {
@@ -724,6 +741,9 @@ function App() {
         />
       );
     }
+    if (selectedConsole) {
+      return <Ps5View console={selectedConsole} onPair={() => setPairing(selectedConsole)} onPlay={() => playPs5(selectedConsole)} onForget={() => forgetPs5(selectedConsole)} />;
+    }
     if (!devicesLoaded) return null;
     return <Centered><EmptyState onConnectByAddress={() => setShowConnect(true)} /></Centered>;
   };
@@ -734,6 +754,7 @@ function App() {
           <Sidebar
             devices={devices}
             tailnetPeers={sidebarPeers}
+            consoles={ps5.consoles}
             view={view}
             onSelect={(next) => { setDropped(null); setView(next); }}
             actions={actions}
@@ -791,6 +812,13 @@ function App() {
         wifiPort={wifiPort}
         onConnected={(serial) => { refreshDevices(); setView({ kind: "device", serial }); }}
         showToast={showToast}
+      />
+      <Ps5Dialog
+        console={pairing}
+        signedIn={ps5.signedIn}
+        onClose={() => setPairing(null)}
+        onSignedIn={ps5.refresh}
+        onPaired={(console) => { setPairing(null); ps5.refresh(); playPs5(console); }}
       />
       <CommandBar open={showCommandBar} onOpenChange={setShowCommandBar} commands={commands} />
       <ConfirmDialog

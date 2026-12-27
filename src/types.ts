@@ -236,6 +236,7 @@ export const ADAPTIVE_TIERS: AdaptiveTier[] = [
 export type View =
   | { kind: "device"; serial: string }
   | { kind: "tailnet"; address: string }
+  | { kind: "console"; id: string }
   | { kind: "macros" }
   | { kind: "recordings" }
   | { kind: "notifications" }
