@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  CONFIG: src-tauri/tauri.beta.conf.json
+  BETA_CONFIG: src-tauri/tauri.beta.conf.json
 
 jobs:
   build:
@@ -40,7 +40,7 @@ jobs:
       - name: Check the version matches the tag
         if: github.ref_type == 'tag'
         shell: bash
-        run: test "$(jq -r .version "$CONFIG" | tr -d '\r')" = "$GITHUB_REF_NAME"
+        run: test "$(jq -r .version "$BETA_CONFIG" | tr -d '\r')" = "$GITHUB_REF_NAME"
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -77,7 +77,7 @@ jobs:
       - name: Build
         if: runner.os != 'macOS'
         shell: bash
-        run: bun run tauri build --bundles ${{ matrix.bundles }} --config "$CONFIG"
+        run: bun run tauri build --bundles ${{ matrix.bundles }} --config "$BETA_CONFIG"
 
       - name: Build and sign
         if: runner.os == 'macOS'
@@ -88,7 +88,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bun run tauri build --bundles ${{ matrix.bundles }} --config "$CONFIG"
+        run: bun run tauri build --bundles ${{ matrix.bundles }} --config "$BETA_CONFIG"
 
       - name: Collect the installers
         shell: bash
