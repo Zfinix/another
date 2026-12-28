@@ -31,6 +31,8 @@ mod touch_sticks;
 #[cfg(target_os = "macos")]
 mod trackpad;
 mod remote;
+#[cfg(target_os = "linux")]
+mod session_env;
 mod stream_ws;
 mod twitch;
 mod video;
@@ -164,6 +166,11 @@ fn reset_after_page_load(webview: &Webview) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    if let Err(e) = session_env::share_display() {
+        eprintln!("[session] {}", e);
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

@@ -147,6 +147,7 @@ jobs:
             grep -A25 '^Thread 1 ' "$RUNNER_TEMP/stack.log" || tail -40 "$RUNNER_TEMP/stack.log"
             echo "What it asked other programs:"
             head -150 "$RUNNER_TEMP/dbus.log"
+            exit 1
           fi
           [ $STATUS = 0 ] && exit 0
           kill $PID || true
