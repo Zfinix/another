@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Switch } from "@/components/ui/switch";
 import { appName, oneTimeCode, timeAgo, type PhoneNotification } from "../hooks/useNotifications";
+import { computer } from "@/lib/os";
 
 const TONES = ["g-red", "g-green", "g-ink", "g-teal", "g-blue", "g-violet", "g-orange", "g-pink"];
 const MESSAGING = /messaging|whatsapp|telegram|signal|slack|messenger|discord|instagram|twitter|teams/i;
@@ -87,7 +88,7 @@ export function NotificationsView({ deviceName, items, icons, systemCenter, onSy
       </section>
 
       <section className="flex flex-col gap-2">
-        <div className="label">On this Mac</div>
+        <div className="label">On this {computer}</div>
         <div className="list">
           <div className="row"><span>Show in Notification Center</span><Switch checked={systemCenter} onCheckedChange={onSystemCenter} label="Show in Notification Center" /></div>
           <div className="row"><span>Offer Copy code for one-time codes</span><Switch checked={offerCodes} onCheckedChange={onOfferCodes} label="Offer Copy code for one-time codes" /></div>

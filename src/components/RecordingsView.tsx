@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { fileManager, shortcut } from "@/lib/os";
 
 export interface RecordingFile {
   name: string;
@@ -41,7 +42,7 @@ export function RecordingsView({ files, folder, canRecord, onOpen, onReveal, onD
           <span className="gi gi--lg logo g-red"><Icon name="recDot" /></span>
           <div className="flex flex-col gap-1">
             <h2 className="h2">No recordings yet</h2>
-            <span className="meta">{canRecord ? "Press ⇧⌘R to record the phone screen" : "Mirror a phone, then press ⇧⌘R to record its screen"}</span>
+            <span className="meta">{canRecord ? `Press ${shortcut("R", true)} to record the phone screen` : `Mirror a phone, then press ${shortcut("R", true)} to record its screen`}</span>
           </div>
           <button type="button" className="button button--primary btn-red self-start" onClick={() => onReveal(folder)}>Open {folderName}</button>
         </div>
@@ -56,7 +57,7 @@ export function RecordingsView({ files, folder, canRecord, onOpen, onReveal, onD
           <h1 className="title">Recordings</h1>
           <span className="meta">{files.length} in {folderName}</span>
         </div>
-        <button type="button" className="button button--primary btn-red" onClick={() => onReveal(files[0].path)}>Show in Finder</button>
+        <button type="button" className="button button--primary btn-red" onClick={() => onReveal(files[0].path)}>Show in {fileManager}</button>
       </header>
       <section className="flex flex-col gap-2">
         <div className="label">Screen recordings</div>
@@ -67,7 +68,7 @@ export function RecordingsView({ files, folder, canRecord, onOpen, onReveal, onD
               <span className="flex items-center gap-1">
                 <span className="value" style={{ fontVariantNumeric: "tabular-nums", marginRight: 4 }}>{size(f.size)}</span>
                 <button type="button" className="icon-button" style={{ width: 28, height: 28 }} aria-label="Open" title="Open" onClick={() => onOpen(f)}><Icon name="open" /></button>
-                <button type="button" className="icon-button" style={{ width: 28, height: 28 }} aria-label="Show in Finder" title="Show in Finder" onClick={() => onReveal(f.path)}><Icon name="folder" /></button>
+                <button type="button" className="icon-button" style={{ width: 28, height: 28 }} aria-label={`Show in ${fileManager}`} title={`Show in ${fileManager}`} onClick={() => onReveal(f.path)}><Icon name="folder" /></button>
                 <button type="button" className="icon-button" style={{ width: 28, height: 28, color: "var(--rec)" }} aria-label="Delete" title="Delete" onClick={() => setDeleting(f)}><Icon name="delete" /></button>
               </span>
             </div>

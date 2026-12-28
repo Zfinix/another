@@ -1,14 +1,14 @@
 //! PS5 Remote Play. The protocol lives in `another-ps5`, a separate program built from `ps5/`; this
-//! side keeps the paired consoles, opens the PlayStation sign-in and shows the helper's video in
-//! the calling window's native layer.
+//! side keeps the paired consoles, opens the PlayStation sign-in and shows the helper's video, in
+//! the calling window's native layer on a Mac and in its page elsewhere.
 
 use crate::clipboard;
 use crate::keychain;
 use crate::commands::MIRROR_MIN_SIZE;
 use crate::live_keys;
-#[cfg(target_os = "macos")]
 use crate::mini;
 use crate::native_video::{self, NativeVideo};
+use crate::stream_ws;
 use crate::twitch::SignIn;
 use crate::video::{self, FrameEvent, VideoCodec};
 use anyhow::{anyhow, bail, Context, Result};
@@ -27,7 +27,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, Notify};
 
-const HELPER: &str = "another-ps5";
+const HELPER: &str = if cfg!(windows) { "another-ps5.exe" } else { "another-ps5" };
 const STORE_FILE: &str = "ps5.json";
 const SIGN_IN_LABEL: &str = "ps5-sign-in";
 const SIGN_IN_END: &str = "https://remoteplay.dl.playstation.net/remoteplay/redirect";
@@ -35,12 +35,17 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(45);
 /// Long enough to say goodbye to viewers and close a recording.
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
 const FIRST_PICTURE: Duration = Duration::from_secs(4);
+/// How long the page may take to open the video once the helper runs.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
 const PICTURE_EVERY: Duration = Duration::from_secs(10);
 const BIT_RATE_KBPS: u32 = 20_000;
 /// Low enough for the upload of most homes.
 const AWAY_BIT_RATE_KBPS: u32 = 8_000;
 const ACCOUNT_SERVICE: &str = "Another PlayStation sign-in";
 const ACCOUNT_NAME: &str = "playstation";
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 /// Streams by the label of the window that shows them, as the way to send each helper a command.
 static STREAMS: LazyLock<Mutex<HashMap<String, mpsc::UnboundedSender<String>>>> = LazyLock::new(Default::default);
@@ -51,7 +56,7 @@ static TRIED_LINK: Mutex<String> = Mutex::new(String::new());
 /// Cancels the sign-in that is waiting for approval when it is dropped.
 static SIGNING_IN: LazyLock<Mutex<Option<oneshot::Sender<()>>>> = LazyLock::new(Default::default);
 
-/// Views that follow the Mac's controller, by window label and the view's own number.
+/// Views that follow this computer's controller, by window label and the view's own number.
 static WATCHERS: LazyLock<Mutex<HashMap<(String, u32), oneshot::Sender<()>>>> = LazyLock::new(Default::default);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -108,7 +113,10 @@ fn helper_path() -> Option<PathBuf> {
 
 fn spawn_helper(command: &str) -> Result<Child> {
     let path = helper_path().ok_or_else(|| anyhow!("The PS5 helper is not installed"))?;
-    Command::new(path)
+    let mut helper = Command::new(path);
+    #[cfg(windows)]
+    helper.creation_flags(CREATE_NO_WINDOW);
+    helper
         .arg(command)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -402,15 +410,17 @@ pub async fn ps5_forget(app: AppHandle, id: String) -> Result<(), String> {
     write_store(&app, &store).map_err(|e| e.to_string())
 }
 
-/// Starts the stream in the calling window. Video goes to the window's native layer; what the
-/// helper reports (waking, connected, controller, quit) goes to `on_event`.
+/// Starts the stream in the calling window. Video goes to the window's native layer, or to the
+/// address this gives back for the page to draw it. What the helper reports (waking, connected,
+/// controller, quit) goes to `on_event`.
 #[tauri::command]
 pub async fn ps5_connect(
     window: WebviewWindow,
     id: String,
+    codec: VideoCodec,
     on_frame: Channel<FrameEvent>,
     on_event: Channel<Value>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let label = window.label().to_string();
     end(&label);
     let app = window.app_handle().clone();
@@ -421,7 +431,7 @@ pub async fn ps5_connect(
     } else {
         away = away_request(&app, &console).await;
     }
-    start(window, label, console, away, on_frame, on_event).await.map_err(|e| e.to_string())
+    start(window, label, console, away, codec, on_frame, on_event).await.map_err(|e| e.to_string())
 }
 
 async fn start(
@@ -429,14 +439,20 @@ async fn start(
     label: String,
     console: PairedConsole,
     away: Option<Value>,
+    codec: VideoCodec,
     on_frame: Channel<FrameEvent>,
     on_event: Channel<Value>,
-) -> Result<()> {
+) -> Result<Option<String>> {
     #[cfg(target_os = "macos")]
     window.run_on_main_thread(crate::controller_buttons::claim)?;
     let app = window.app_handle().clone();
-    let native = NativeVideo::attach(window, on_frame.clone(), true)?;
-    let pictures = native.pictures();
+    let (native, page) = if cfg!(target_os = "macos") {
+        (Some(NativeVideo::attach(window, on_frame.clone(), true)?), None)
+    } else {
+        (None, Some(stream_ws::bind().await?))
+    };
+    let page_url = page.as_ref().map(|page| page.url.clone());
+    let pictures = native.as_ref().map(NativeVideo::pictures);
     let mut child = spawn_helper("stream")?;
     let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         bail!("Could not talk to the PS5 helper");
@@ -445,7 +461,7 @@ async fn start(
         "host": console.host,
         "regist_key": console.regist_key,
         "morning": console.morning,
-        "codec": "h265",
+        "codec": codec,
         "bitrate": BIT_RATE_KBPS,
         "away": away,
     });
@@ -456,11 +472,26 @@ async fn start(
         streams.insert(label.clone(), commands);
     }
 
-    tokio::spawn(keep_picture(app, console.id, pictures));
+    if let Some(pictures) = pictures {
+        tokio::spawn(keep_picture(app, console.id, pictures));
+    }
 
     let shutdown = Arc::new(Notify::new());
     let stream = Box::new(tokio::io::join(stdout, tokio::io::sink()));
-    tokio::spawn(video::stream_video(label, stream, on_frame, None, Some(native), shutdown.clone(), VideoCodec::H265));
+    let ended = shutdown.clone();
+    tokio::spawn(async move {
+        let page = match page {
+            Some(page) => match page.accept(PAGE_TIMEOUT).await {
+                Ok(page) => Some(page),
+                Err(e) => {
+                    let _ = on_frame.send(FrameEvent::Disconnected { reason: e.to_string() });
+                    return;
+                }
+            },
+            None => None,
+        };
+        video::stream_video(label, stream, on_frame, page, native, ended, codec).await;
+    });
 
     tokio::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
@@ -493,10 +524,10 @@ async fn start(
         }
         shutdown.notify_one();
     });
-    Ok(())
+    Ok(page_url)
 }
 
-/// Reports the controller connected to this Mac and what is pressed on it, until the view stops watching.
+/// Reports the controller connected to this computer and what is pressed on it, until the view stops watching.
 #[tauri::command]
 pub fn ps5_watch_controller(window: WebviewWindow, watch: u32, on_event: Channel<Value>) {
     let (stop, mut stopped) = oneshot::channel();
@@ -555,9 +586,14 @@ pub(crate) fn send(label: &str, command: String) {
 }
 
 /// Asks for a whole new picture after one that could not be decoded.
-#[cfg(target_os = "macos")]
 pub fn refresh(label: &str) {
     send(label, "refresh".into());
+}
+
+/// The same for a page that draws the video itself.
+#[tauri::command]
+pub fn ps5_refresh(window: WebviewWindow) {
+    refresh(window.label());
 }
 
 /// The controls held on the keyboard: chiaki's button bits, then the sticks' directions.
@@ -571,7 +607,7 @@ pub fn ps5_mute(window: WebviewWindow, muted: bool) {
     send(window.label(), format!("mute {}", u8::from(muted)));
 }
 
-/// Sends the controller's microphone, or this Mac's, to the PS5.
+/// Sends the controller's microphone, or this computer's, to the PS5.
 #[tauri::command]
 pub fn ps5_mic(window: WebviewWindow, on: bool) {
     send(window.label(), format!("mic {}", u8::from(on)));
@@ -868,7 +904,6 @@ pub fn ps5_mini(window: WebviewWindow, on: bool) -> Result<(), String> {
     if window.is_fullscreen().unwrap_or(false) {
         return Err("Leave full screen first".into());
     }
-    #[cfg(target_os = "macos")]
     mini::set(&window, on, MIRROR_MIN_SIZE).map_err(|e| e.to_string())?;
     if !on {
         focus(window.label(), window.is_focused().unwrap_or(true));
@@ -879,7 +914,6 @@ pub fn ps5_mini(window: WebviewWindow, on: bool) -> Result<(), String> {
 /// Only the focused window's console hears the controller, unless it is the small one, which is for
 /// playing while another app is in front.
 pub fn focus(label: &str, focused: bool) {
-    #[cfg(target_os = "macos")]
     let focused = focused || mini::is_mini(label);
     send(label, format!("focus {}", u8::from(focused)));
 }

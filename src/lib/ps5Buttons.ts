@@ -1,3 +1,5 @@
+import { isMac } from "./os";
+
 /** Every control on a DualSense, with its bit: chiaki's buttons first, then the sticks' directions. */
 export const CONTROLS = {
   cross: { label: "Cross", bit: 1 << 0, key: "Enter" },
@@ -60,9 +62,9 @@ export function assignKey(keys: KeyMap, control: Control, code: string): KeyMap 
   return next;
 }
 
-/** The Command key runs the window's own shortcuts, so it cannot be a control. */
+/** The Command key, or Control off a Mac, runs the window's own shortcuts, so it cannot be a control. */
 export function canAssign(code: string) {
-  return code !== "" && !code.startsWith("Meta");
+  return code !== "" && !code.startsWith("Meta") && (isMac || !code.startsWith("Control"));
 }
 
 const KEY_NAMES: Record<string, string> = {

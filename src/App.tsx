@@ -55,8 +55,8 @@ import {
   type MirrorCommand,
   type MirrorState,
 } from "@/lib/mirror";
+import { fileManager, isMac } from "@/lib/os";
 
-const isMac = navigator.userAgent.includes("Mac");
 const MOD = isMac ? "⌘" : "Ctrl";
 
 interface KeyedCommand extends CommandDef {
@@ -521,7 +521,7 @@ function App() {
   };
 
   const revealPath = (path: string) => {
-    revealItemInDir(path).catch((e) => showToast("Could not open Finder", "error", { detail: `${e}` }));
+    revealItemInDir(path).catch((e) => showToast(`Could not open ${fileManager}`, "error", { detail: `${e}` }));
   };
 
   const openRecording = (file: RecordingFile) => {

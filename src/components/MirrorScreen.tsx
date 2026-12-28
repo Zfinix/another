@@ -8,6 +8,7 @@ import type { IconName } from "@/lib/icons";
 import type { FileDropState } from "@/hooks/useFileDrop";
 import type { PerfStats, QuickActionId } from "../types";
 import { QUICK_ACTION_ORDER } from "../types";
+import { shortcut } from "@/lib/os";
 
 interface QuickAction {
   label: string;
@@ -114,11 +115,11 @@ export function MirrorScreen(props: MirrorScreenProps) {
   }, [nativeVideo, canvasRef, deviceSize, streamReady]);
 
   const actions: Record<QuickActionId, QuickAction> = {
-    screenshot: { label: "Take a screenshot", icon: "shot", keys: "⇧⌘S", run: props.onScreenshot },
-    record: { label: recording ? "Stop recording" : "Start recording", icon: recording ? "recDot" : "record", keys: "⇧⌘R", on: recording, run: props.onToggleRecording },
-    stats: { label: statsOn ? "Hide stream stats" : "Show stream stats", icon: statsOn ? "statsOn" : "stats", keys: "⌘I", on: statsOn, run: props.onToggleStats },
-    mute: { label: muted ? "Unmute the phone" : "Mute the phone", icon: muted ? "speakerMute" : "mute", keys: "⌘M", on: muted, run: props.onToggleMute },
-    rotate: { label: "Rotate", icon: "rotate", keys: "⌘R", run: props.onRotate },
+    screenshot: { label: "Take a screenshot", icon: "shot", keys: shortcut("S", true), run: props.onScreenshot },
+    record: { label: recording ? "Stop recording" : "Start recording", icon: recording ? "recDot" : "record", keys: shortcut("R", true), on: recording, run: props.onToggleRecording },
+    stats: { label: statsOn ? "Hide stream stats" : "Show stream stats", icon: statsOn ? "statsOn" : "stats", keys: shortcut("I"), on: statsOn, run: props.onToggleStats },
+    mute: { label: muted ? "Unmute the phone" : "Mute the phone", icon: muted ? "speakerMute" : "mute", keys: shortcut("M"), on: muted, run: props.onToggleMute },
+    rotate: { label: "Rotate", icon: "rotate", keys: shortcut("R"), run: props.onRotate },
   };
 
   const pinned = QUICK_ACTION_ORDER.filter((id) => pins.includes(id));
@@ -192,12 +193,12 @@ export function MirrorScreen(props: MirrorScreenProps) {
                 <MenuItem key={m} icon="play" label={m} onClick={() => props.onRunMacro(m)} />
               ))}
             </MenuSubmenu>
-            <MenuItem icon="wand" label={macroRecording ? "Stop recording the macro" : "Record a macro"} keys="⇧⌘M" onClick={props.onToggleMacroRecording} />
-            <MenuItem icon="search" label="Command bar" keys="⌘K" onClick={props.onOpenCommandBar} />
-            <MenuItem icon={props.alwaysOnTop ? "pinOn" : "pin"} label={props.alwaysOnTop ? "Stop keeping on top" : "Keep on top"} keys="⇧⌘T" onClick={props.onToggleAlwaysOnTop} />
-            <MenuItem icon="settings" label="Settings" keys="⌘," onClick={props.onOpenSettings} />
+            <MenuItem icon="wand" label={macroRecording ? "Stop recording the macro" : "Record a macro"} keys={shortcut("M", true)} onClick={props.onToggleMacroRecording} />
+            <MenuItem icon="search" label="Command bar" keys={shortcut("K")} onClick={props.onOpenCommandBar} />
+            <MenuItem icon={props.alwaysOnTop ? "pinOn" : "pin"} label={props.alwaysOnTop ? "Stop keeping on top" : "Keep on top"} keys={shortcut("T", true)} onClick={props.onToggleAlwaysOnTop} />
+            <MenuItem icon="settings" label="Settings" keys={shortcut(",")} onClick={props.onOpenSettings} />
             <MenuSeparator />
-            <MenuItem icon="unplug" label="Disconnect" keys="⌘D" danger onClick={props.onDisconnect} />
+            <MenuItem icon="unplug" label="Disconnect" keys={shortcut("D")} danger onClick={props.onDisconnect} />
           </MenuPopup>
         </Menu.Root>
       </div>

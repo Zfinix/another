@@ -4,6 +4,7 @@ import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Device, Settings, FrameEvent, Screen, MacroEvent, PerfStats, EncoderTuning, DevSettings, ShowToast } from "../types";
 import { mirroredFingers, spreadFingers, type Fingers, type Point } from "@/lib/pinch";
+import { computer, isMac } from "@/lib/os";
 
 interface WebKitGestureEvent extends UIEvent {
   scale: number;
@@ -35,7 +36,6 @@ const WHEEL_PINCH_END_MS = 150;
 const MIN_PINCH_SCALE = 0.2;
 const MAX_PINCH_SCALE = 4.5;
 const GESTURE_EVENTS = ["gesturestart", "gesturechange", "gestureend"];
-const isMac = navigator.userAgent.includes("Mac");
 const RECORD_FPS = 30;
 const RECORDING_FORMATS = [
   { mime: "video/webm;codecs=vp9", ext: "webm" },
@@ -273,7 +273,7 @@ export function useConnection(opts: UseConnectionOptions) {
         recordWarned.current = true;
         const hevc = codec.startsWith("hev1") || codec.startsWith("hvc1");
         showToast("The recording has no picture", "error", {
-          detail: hevc ? "This Mac cannot decode H.265 for recording. Switch the codec to H.264 in Settings, then record again" : e.message,
+          detail: hevc ? `This ${computer} cannot decode H.265 for recording. Switch the codec to H.264 in Settings, then record again` : e.message,
         });
       },
     });
@@ -702,7 +702,7 @@ export function useConnection(opts: UseConnectionOptions) {
     if (!source) return;
     const format = RECORDING_FORMATS.find((f) => MediaRecorder.isTypeSupported(f.mime));
     if (!format) {
-      showToast("Could not record the screen", "error", { detail: "This Mac cannot encode video for recording" });
+      showToast("Could not record the screen", "error", { detail: `This ${computer} cannot encode video for recording` });
       return;
     }
     const target = document.createElement("canvas");

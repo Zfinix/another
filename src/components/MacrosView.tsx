@@ -6,6 +6,7 @@ import { macroSteps, type MacroStep } from "@/lib/macroSteps";
 import type { MacroInfo } from "../hooks/useMacro";
 import type { SavedMacro } from "../types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { shortcut } from "@/lib/os";
 
 const TONES = ["g-violet", "g-blue", "g-orange", "g-pink", "g-teal", "g-green"];
 
@@ -60,7 +61,7 @@ export function MacrosView({ macros, macrosDir, playingMacro, canRun, onRecord, 
           <span className="gi gi--lg logo g-violet"><Icon name="wandOn" /></span>
           <div className="flex flex-col gap-1">
             <h2 className="h2">No macros yet</h2>
-            <span className="meta">{canRun ? "Press ⇧⌘M to record what you do on the phone" : "Mirror a phone, then press ⇧⌘M to record what you do"}</span>
+            <span className="meta">{canRun ? `Press ${shortcut("M", true)} to record what you do on the phone` : `Mirror a phone, then press ${shortcut("M", true)} to record what you do`}</span>
           </div>
           <div className="flex gap-2">
             <button type="button" className={canRun ? "button button--secondary" : "button button--primary btn-violet"} onClick={onImport}>Import from a file</button>

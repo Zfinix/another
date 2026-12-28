@@ -11,6 +11,7 @@ import type { IconName } from "@/lib/icons";
 import type { Settings, DevSettings, EncoderTuning, ThemePreference } from "../types";
 import type { LatencyResult } from "../hooks/useLatencyProbe";
 import { RESOLUTION_OPTIONS, CODEC_OPTIONS, ENCODER_TUNING_OPTIONS } from "../types";
+import { computer, isMac } from "@/lib/os";
 
 const ISSUES_URL = "https://github.com/Zfinix/another/issues/new";
 
@@ -117,7 +118,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const shownPanes = PANES.filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase()));
   const current = PANES.find((p) => p.id === pane) ?? PANES[0];
   const quality = settings.adaptive;
-  const isMac = navigator.userAgent.includes("Mac");
 
   return (
     <AppDialog open={open} onOpenChange={onOpenChange} label="Settings" top={48} className="flex gap-2" style={{ width: "100%", maxWidth: 960, height: "min(720px, calc(100vh - 96px))", padding: 8 }}>
@@ -204,7 +204,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               <PortRow label="Wireless debugging port" value={props.wifiPort} onCommit={props.onWifiPort} />
             </Section>
             <Section label="Tailnet">
-              <ValueRow label="Tailscale" value={<><span className="dot" style={{ background: props.tailscaleRunning ? "var(--live)" : "var(--muted)" }} />{props.tailscaleRunning ? "Running" : "Off on this Mac"}</>} />
+              <ValueRow label="Tailscale" value={<><span className="dot" style={{ background: props.tailscaleRunning ? "var(--live)" : "var(--muted)" }} />{props.tailscaleRunning ? "Running" : `Off on this ${computer}`}</>} />
               <SwitchRow label="Show tailnet phones in the sidebar" checked={props.networkPrefs.showTailnet} onChange={(on) => props.onNetworkPrefs({ ...props.networkPrefs, showTailnet: on })} />
             </Section>
           </>
@@ -212,7 +212,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
 
         {pane === "audio" && (
           <Section label="Audio">
-            <SwitchRow label="Play phone audio on this Mac" checked={settings.audio} onChange={(on) => onUpdateSetting("audio", on)} />
+            <SwitchRow label={`Play phone audio on this ${computer}`} checked={settings.audio} onChange={(on) => onUpdateSetting("audio", on)} />
             <ValueRow label="Codec" value="Raw" />
           </Section>
         )}

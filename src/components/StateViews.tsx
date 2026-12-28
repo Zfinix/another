@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { DeviceTile } from "@/components/DeviceTile";
 import logo from "../assets/logo.png";
+import { computer } from "@/lib/os";
 
 function Panel({ children }: { children: React.ReactNode }) {
   return <div className="rise w-full max-w-[400px] flex flex-col gap-4">{children}</div>;
@@ -40,9 +41,9 @@ export function TrustState({ name, brand }: { name: string; brand: string }) {
           <Icon name="tick" style={{ width: 14, height: 14 }} />
         </span>
       </span>
-      <Heading title="Tap Allow on your phone" meta={`${name} is asking to trust this Mac`} />
+      <Heading title="Tap Allow on your phone" meta={`${name} is asking to trust this ${computer}`} />
       <div className="list">
-        <div className="row"><span>Always allow this Mac</span><span className="value">Tick on the phone</span></div>
+        <div className="row"><span>Always allow this {computer}</span><span className="value">Tick on the phone</span></div>
         <div className="row"><span className="inline-flex items-center gap-3"><span className="spinner" />Waiting for the phone</span></div>
       </div>
     </Panel>

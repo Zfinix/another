@@ -37,6 +37,9 @@ tauri-plugin-notification = "2"
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 qrcode = { version = "0.14", default-features = false }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 mac-notification-sys = "0.6"
 objc2 = "0.6"

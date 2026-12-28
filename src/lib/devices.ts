@@ -2,6 +2,7 @@ import type { Device } from "@/types";
 import { getDeviceDisplayName, getDeviceNickname } from "@/types";
 import { isNetworkSerial } from "@/lib/utils";
 import type { IconName } from "@/lib/icons";
+import { computer } from "@/lib/os";
 
 export type DeviceKind = "usb" | "wifi" | "emulator";
 
@@ -85,7 +86,7 @@ export const KIND_LABEL: Record<DeviceKind, string> = {
 export const KIND_PATH: Record<DeviceKind, string> = {
   usb: "USB",
   wifi: "Wi-Fi",
-  emulator: "This Mac",
+  emulator: `This ${computer}`,
 };
 
 export const KIND_ICON: Record<DeviceKind | "tailnet", IconName> = {

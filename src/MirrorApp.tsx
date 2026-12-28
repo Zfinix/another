@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalSize, Window } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { downloadDir } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { Settings, Device, QuickActionId, DevSettings } from "./types";
 import { PRESETS, bestSettings, DEFAULT_PINNED_ACTIONS, DEFAULT_DEV_SETTINGS, QUICK_ACTION_ORDER } from "./types";
@@ -36,8 +35,8 @@ import { MirrorScreen } from "./components/MirrorScreen";
 import { FailedState, type StartStep } from "./components/StateViews";
 import { CommandBar, type CommandDef } from "./components/CommandBar";
 import { ToastContainer } from "./components/ToastContainer";
+import { isMac, saveFolder } from "@/lib/os";
 
-const isMac = navigator.userAgent.includes("Mac");
 const MOD = isMac ? "⌘" : "Ctrl";
 const MAIN_LABEL = "main";
 const LIVE_KEYS: (keyof Settings)[] = ["video_bit_rate", "max_size", "max_fps"];
@@ -129,10 +128,10 @@ export default function MirrorApp({ identity }: { identity: MirrorIdentity }) {
   const takeScreenshot = useCallback(async () => {
     try {
       const base64 = await invoke<string>("take_screenshot");
-      const dir = localStorage.getItem("save_path") || (await downloadDir()).replace(/\/$/, "");
+      const dir = await saveFolder();
       const path = `${dir}/screenshot-${Date.now()}.png`;
       await invoke("save_file", { path, data: base64 });
-      const folder = path.split("/").slice(-2, -1)[0];
+      const folder = dir.split(/[\\/]/).pop();
       showToast(`Screenshot saved to ${folder}`, "success", { action: { label: "Show", run: () => { revealItemInDir(path).catch(() => { }); } } });
     } catch (e) {
       showToast("Could not take a screenshot", "error", { detail: `${e}` });

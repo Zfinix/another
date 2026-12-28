@@ -1,5 +1,6 @@
 import type { LiveEnd } from "@/lib/live";
 import { openMirror } from "./mirror";
+import { isMac } from "./os";
 
 export interface Console {
   id: string;
@@ -66,7 +67,7 @@ export const STATE_LABEL: Record<Console["state"], string> = {
 };
 
 export function controllerLabel(controller: Controller | null) {
-  return controller?.name ?? "No controller connected to this Mac";
+  return controller?.name ?? `No controller connected to this ${isMac ? "Mac" : "computer"}`;
 }
 
 const WINDOW_SIZE: [number, number] = [1296, 780];

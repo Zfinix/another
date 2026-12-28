@@ -7,6 +7,7 @@ import { Icon } from "@/components/Icon";
 import { useController } from "@/hooks/useController";
 import { usePs5Preview } from "@/hooks/usePs5Preview";
 import { controllerLabel, STATE_LABEL, type Console } from "@/lib/ps5";
+import { isMac, isWindows } from "@/lib/os";
 
 interface Ps5ViewProps {
   console: Console;
@@ -47,7 +48,7 @@ export function Ps5View({ console, away, onPair, onPlay, onForget, onAway }: Ps5
           <section className="flex flex-col gap-2">
             <div className="label">Console</div>
             <div className="list">
-              <div className="row"><span>Stream</span><span className="value">1080p, 60 fps, H.265</span></div>
+              <div className="row"><span>Stream</span><span className="value">1080p, 60 fps, {isMac || isWindows ? "H.265" : "H.264"}</span></div>
               {paired && (away
                 ? <div className="row"><span>Play away from home</span><span className="value">On</span></div>
                 : <button type="button" className="row" onClick={onAway}><span>Play away from home</span><span className="value">Sign in<Icon name="chevron" /></span></button>)}

@@ -1471,6 +1471,7 @@ pub async fn open_mirror(
         let _ = window.show();
         return window.set_focus().map_err(|e| e.to_string());
     }
+    let for_console = details.contains_key("ps5");
     let mut identity = details;
     identity.insert("serial".into(), serial.clone().into());
     identity.insert("title".into(), title.clone().into());
@@ -1495,7 +1496,11 @@ pub async fn open_mirror(
             .hidden_title(true)
             .traffic_light_position(tauri::LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
     }
-    builder.build().map_err(|e| e.to_string())?;
+    let window = builder.build().map_err(|e| e.to_string())?;
+    // The menu is for phones.
+    if for_console && cfg!(not(target_os = "macos")) {
+        let _ = window.remove_menu();
+    }
     Ok(())
 }
 

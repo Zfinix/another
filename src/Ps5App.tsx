@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { downloadDir } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -13,9 +12,11 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { cleanError } from "@/lib/errors";
 import { endMessage, LIVE_DEFAULTS, LIVE_KEY, SITES, type LiveEnd, type LiveOptions, type LivePhase } from "@/lib/live";
 import { saveMirrorBounds, type MirrorIdentity } from "@/lib/mirror";
+import { isMac, saveFolder, shortcut } from "@/lib/os";
 import { VIBRATION, type Ps5Event } from "@/lib/ps5";
 import { heldControls, PS_BUTTON } from "@/lib/ps5Buttons";
 import { announce, onStored, readStoredJson, store } from "@/lib/sync";
+import { bestCodec, playWebVideo, type WebCodec } from "@/lib/webVideo";
 import { useGlass } from "./hooks/useGlass";
 import { usePs5Feel } from "./hooks/usePs5Feel";
 import { usePs5Keys } from "./hooks/usePs5Keys";
@@ -70,7 +71,7 @@ const QUALITIES = [
   { id: "small", label: "Small", size: "720p, 2.8 GB an hour" },
 ];
 
-/** One PS5's window. The picture is a native layer behind the page; the helper plays the sound and reads the controller. */
+/** One PS5's window. The picture is a native layer behind the page on a Mac and drawn on the canvas elsewhere; the helper plays the sound and reads the controller. */
 export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id: string }) {
   const [phase, setPhase] = useState<Phase>("connecting");
   const [reason, setReason] = useState("");
@@ -124,6 +125,8 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const held = useRef(new Set<string>());
   const attempt = useRef(0);
+  const webCodec = useRef<WebCodec | null>(null);
+  const stopWebVideo = useRef(() => { });
 
   useWindowDrag();
   useTheme();
@@ -138,6 +141,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       setReason((known) => known || why);
       setPasscode(null);
     });
+    stopWebVideo.current();
     setPhase("connecting");
     setReason("");
     setStats(null);
@@ -158,6 +162,8 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
         setPace(message.data);
       } else if (message.event === "native_failed") {
         fail("This Mac could not show the PS5's video");
+      } else if (message.event === "disconnected") {
+        fail(cleanError(message.data.reason));
       }
     });
     const onEvent = new Channel<Ps5Event>();
@@ -194,8 +200,32 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       else if (message.event === "login_pin") setPasscode({ incorrect: message.incorrect });
       else if (message.event === "quit") fail(message.reason || "The stream ended");
     });
-    invoke("ps5_connect", { id, onFrame, onEvent }).catch((e) => fail(cleanError(e)));
+    const start = async () => {
+      if (!isMac) webCodec.current ??= await bestCodec();
+      const url = await invoke<string | null>("ps5_connect", { id, codec: webCodec.current ?? "h265", onFrame, onEvent });
+      if (!url || attempt.current !== current) return;
+      stopWebVideo.current = playWebVideo({
+        url,
+        canvas: () => canvasRef.current,
+        onSize: (size) => {
+          setSize(size);
+          setPhase("live");
+        },
+        onStats: setStats,
+        onRefresh: () => { invoke("ps5_refresh").catch(() => { }); },
+        onFail: () => {
+          if (webCodec.current === "h265") {
+            webCodec.current = "h264";
+            connectAgain.current();
+          } else fail("This computer could not show the PS5's video");
+        },
+      });
+    };
+    start().catch((e) => fail(cleanError(e)));
   }, [id]);
+  const connectAgain = useRef(connect);
+  useEffect(() => { connectAgain.current = connect; }, [connect]);
+  useEffect(() => () => stopWebVideo.current(), []);
 
   const started = useRef(false);
   useEffect(() => {
@@ -205,6 +235,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   }, [connect]);
 
   useEffect(() => {
+    if (!isMac) return;
     const root = document.documentElement;
     root.classList.add("native-video");
     const report = () => {
@@ -279,7 +310,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   const toggleRecording = useCallback(async () => {
     if (phase !== "live") return;
     try {
-      const dir = localStorage.getItem("save_path") || (await downloadDir()).replace(/\/$/, "");
+      const dir = await saveFolder();
       await invoke("ps5_record", { path: recording ? null : `${dir}/recording-${Date.now()}.mp4`, quality });
     } catch (e) {
       setNotice(cleanError(e));
@@ -289,7 +320,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   const saveClip = useCallback(async () => {
     if (phase !== "live" || !keepsClips) return;
     try {
-      const dir = localStorage.getItem("save_path") || (await downloadDir()).replace(/\/$/, "");
+      const dir = await saveFolder();
       await invoke("ps5_clip", { path: `${dir}/clip-${Date.now()}.mp4` });
     } catch (e) {
       setNotice(cleanError(e));
@@ -360,7 +391,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   }, [streaming]);
 
   const toggleTrackpad = useCallback(() => {
-    if (phase !== "live") return;
+    if (phase !== "live" || !isMac) return;
     setTrackpad(!trackpad);
   }, [phase, trackpad]);
 
@@ -461,7 +492,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
       const down = e.type === "keydown";
-      if (e.metaKey) {
+      if (isMac ? e.metaKey : e.ctrlKey) {
         const key = e.key.toLowerCase();
         const run = !down || e.repeat ? undefined : (e.shiftKey && shiftShortcuts[key]) || shortcuts[key];
         if (run) {
@@ -532,28 +563,32 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       : null;
 
   return (
-    <div className="app-window flex-col native" style={bare ? { padding: 0 } : undefined}>
+    <div className={isMac ? "app-window flex-col native" : "app-window flex-col"} style={bare ? { padding: 0 } : undefined}>
       {!bare && (
         <div className="drag relative z-10 flex items-center gap-1.5 shrink-0" style={{ height: 36 }} data-tauri-drag-region>
-          <div className="flex-1 min-w-0 flex items-center gap-2" style={{ paddingLeft: 96 }} data-tauri-drag-region>
+          <div className="flex-1 min-w-0 flex items-center gap-2" style={{ paddingLeft: isMac ? 96 : 8 }} data-tauri-drag-region>
             <span className="truncate" style={{ fontWeight: 500 }} data-tauri-drag-region>{identity.title}</span>
             <span className="meta truncate" data-tauri-drag-region>{controller || "No controller, using the keyboard"}</span>
           </div>
-          <button type="button" className="icon-button" aria-label={muted ? "Unmute the game" : "Mute the game"} title={muted ? "Unmute the game (⌘M)" : "Mute the game (⌘M)"} style={muted ? { color: "var(--muted)" } : undefined} onClick={toggleMute}><Icon name={muted ? "speakerMute" : "speaker"} /></button>
+          <button type="button" className="icon-button" aria-label={muted ? "Unmute the game" : "Mute the game"} title={muted ? `Unmute the game (${shortcut("M")})` : `Mute the game (${shortcut("M")})`} style={muted ? { color: "var(--muted)" } : undefined} onClick={toggleMute}><Icon name={muted ? "speakerMute" : "speaker"} /></button>
           <div className="split" style={mic ? { boxShadow: `0 0 0 ${(Math.min(1, micLevel / SPEECH_PEAK) * 3).toFixed(1)}px color-mix(in srgb, var(--live) 60%, transparent)`, transition: "box-shadow 100ms linear" } : undefined}>
-            <button type="button" className="icon-button" aria-label="Microphone" aria-pressed={mic} disabled={phase !== "live"} title={mic ? "Turn off microphone (⌘T)" : "Turn on microphone (⌘T)"} style={{ color: mic ? "var(--live)" : "var(--muted)" }} onClick={toggleMic}><Icon name={mic ? "mic" : "micOff"} /></button>
+            <button type="button" className="icon-button" aria-label="Microphone" aria-pressed={mic} disabled={phase !== "live"} title={mic ? `Turn off microphone (${shortcut("T")})` : `Turn on microphone (${shortcut("T")})`} style={{ color: mic ? "var(--live)" : "var(--muted)" }} onClick={toggleMic}><Icon name={mic ? "mic" : "micOff"} /></button>
             <Menu.Root open={micMenu} onOpenChange={setMicMenu}>
               <Menu.Trigger className="icon-button" aria-label="Microphone options" title="Microphone options"><Icon name="chevron" size="sm" style={{ transform: "rotate(90deg)" }} /></Menu.Trigger>
               <MenuPopup width={240} align="end">
                 <MenuItem icon="gamesOn" label="Controller microphone" trailing={micFromMac ? undefined : <Icon name="check" size="sm" />} onClick={() => chooseMic("controller")} />
-                <MenuItem icon="desktopOn" label="Mac microphone" trailing={micFromMac ? <Icon name="check" size="sm" /> : undefined} onClick={() => chooseMic("mac")} />
-                <MenuSeparator />
-                <MenuItem icon="sparkle" label="Voice isolation" closeOnClick={false} trailing={isolated ? <Icon name="check" size="sm" /> : undefined} onClick={toggleIsolation} />
+                <MenuItem icon="desktopOn" label={isMac ? "Mac microphone" : "Computer microphone"} trailing={micFromMac ? <Icon name="check" size="sm" /> : undefined} onClick={() => chooseMic("mac")} />
+                {isMac && (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem icon="sparkle" label="Voice isolation" closeOnClick={false} trailing={isolated ? <Icon name="check" size="sm" /> : undefined} onClick={toggleIsolation} />
+                  </>
+                )}
               </MenuPopup>
             </Menu.Root>
           </div>
           <div className="split">
-            <button type="button" className="icon-button" aria-label={recording ? "Stop recording" : "Start recording"} aria-pressed={recording} disabled={phase !== "live"} title={recording ? "Stop recording (⇧⌘R)" : "Start recording (⇧⌘R)"} style={recording ? { color: "var(--rec)", paddingRight: 12 } : undefined} onClick={toggleRecording}><Icon name={recording ? "recDot" : "record"} />{recording && <Clock since={recordingSince} />}</button>
+            <button type="button" className="icon-button" aria-label={recording ? "Stop recording" : "Start recording"} aria-pressed={recording} disabled={phase !== "live"} title={recording ? `Stop recording (${shortcut("R", true)})` : `Start recording (${shortcut("R", true)})`} style={recording ? { color: "var(--rec)", paddingRight: 12 } : undefined} onClick={toggleRecording}><Icon name={recording ? "recDot" : "record"} />{recording && <Clock since={recordingSince} />}</button>
             {!recording && (
               <Menu.Root open={qualityMenu} onOpenChange={setQualityMenu}>
                 <Menu.Trigger className="icon-button" aria-label="Recording quality" title="Recording quality"><Icon name="chevron" size="sm" style={{ transform: "rotate(90deg)" }} /></Menu.Trigger>
@@ -565,27 +600,27 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
               </Menu.Root>
             )}
           </div>
-          {keepsClips && <button type="button" className="icon-button" aria-label="Save the last 30 seconds" disabled={phase !== "live"} title="Save the last 30 seconds (⌘S)" onClick={saveClip}><Icon name="history" /></button>}
+          {keepsClips && <button type="button" className="icon-button" aria-label="Save the last 30 seconds" disabled={phase !== "live"} title={`Save the last 30 seconds (${shortcut("S")})`} onClick={saveClip}><Icon name="history" /></button>}
           <Menu.Root open={moreMenu} onOpenChange={setMoreMenu}>
             <Menu.Trigger className={moreMenu ? "icon-button on" : "icon-button"} aria-label="More" title="More"><Icon name="more" /></Menu.Trigger>
             <MenuPopup width={280} align="end">
               <MenuItem icon="home" label="PS button" keys="H" disabled={phase !== "live"} onClick={tapPs} />
-              <MenuItem icon="games" label="Controller buttons" keys="⌘K" onClick={() => setMapping(true)} />
+              <MenuItem icon="games" label="Controller buttons" keys={shortcut("K")} onClick={() => setMapping(true)} />
               <MenuSeparator />
-              <MenuItem icon="pin" label="Mini window" keys="⇧⌘M" disabled={phase !== "live"} onClick={toggleMini} />
-              <MenuItem icon="touch" label="Play with the trackpad" keys="⌘P" disabled={phase !== "live"} trailing={trackpad ? <Icon name="check" size="sm" /> : undefined} onClick={toggleTrackpad} />
+              <MenuItem icon="pin" label="Mini window" keys={shortcut("M", true)} disabled={phase !== "live"} onClick={toggleMini} />
+              {isMac && <MenuItem icon="touch" label="Play with the trackpad" keys={shortcut("P")} disabled={phase !== "live"} trailing={trackpad ? <Icon name="check" size="sm" /> : undefined} onClick={toggleTrackpad} />}
               <MenuItem icon="history" label="Keep the last 30 seconds" trailing={keepsClips ? <Icon name="check" size="sm" /> : undefined} onClick={toggleClips} />
-              {canSmooth && <MenuItem icon="sparkle" label="Smooth motion" keys="⌘J" trailing={smooth ? <Icon name="check" size="sm" /> : undefined} onClick={toggleSmooth} />}
-              <MenuItem icon="stats" label="Stream stats" keys="⌘I" trailing={showStats ? <Icon name="check" size="sm" /> : undefined} onClick={toggleStats} />
+              {canSmooth && <MenuItem icon="sparkle" label="Smooth motion" keys={shortcut("J")} trailing={smooth ? <Icon name="check" size="sm" /> : undefined} onClick={toggleSmooth} />}
+              <MenuItem icon="stats" label="Stream stats" keys={shortcut("I")} trailing={showStats ? <Icon name="check" size="sm" /> : undefined} onClick={toggleStats} />
             </MenuPopup>
           </Menu.Root>
-          <button type="button" className="icon-button" aria-label="Full screen" title="Full screen (⌘F)" onClick={toggleFullscreen}><Icon name="fullScreen" /></button>
-          <button type="button" className={streaming ? "button button--primary btn-red" : "button button--primary"} style={{ height: 28, padding: "0 12px", margin: "0 4px" }} disabled={phase !== "live"} aria-expanded={streaming ? livePanel : undefined} title={streaming ? "Your stream (⌘L)" : "Go live on YouTube or Twitch (⌘L)"} onClick={openLive}>{streaming ? <>Live <Clock since={liveSince} /></> : "Go live"}</button>
+          <button type="button" className="icon-button" aria-label="Full screen" title={`Full screen (${shortcut("F")})`} onClick={toggleFullscreen}><Icon name="fullScreen" /></button>
+          <button type="button" className={streaming ? "button button--primary btn-red" : "button button--primary"} style={{ height: 28, padding: "0 12px", margin: "0 4px" }} disabled={phase !== "live"} aria-expanded={streaming ? livePanel : undefined} title={streaming ? `Your stream (${shortcut("L")})` : `Go live on YouTube or Twitch (${shortcut("L")})`} onClick={openLive}>{streaming ? <>Live <Clock since={liveSince} /></> : "Go live"}</button>
         </div>
       )}
 
-      <div className="native-video-frame relative flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden" style={{ borderRadius: bare ? 0 : 12 }}>
-        <canvas ref={canvasRef} width={size.width} height={size.height} className="native-video-hole block max-w-full max-h-full object-contain" />
+      <div className={`${isMac ? "native-video-frame " : ""}relative flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden`} style={{ borderRadius: bare ? 0 : 12, background: isMac ? undefined : "#0a0a0b" }}>
+        <canvas ref={canvasRef} width={size.width} height={size.height} className={`${isMac ? "native-video-hole " : ""}block max-w-full max-h-full object-contain`} />
 
         {mini && (
           <div className="mini-cover absolute inset-0" data-no-drag onMouseDown={(e) => {
@@ -594,8 +629,8 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
             else getCurrentWindow().startDragging().catch(() => { });
           }}>
             <div className="mini-bar glass t-dark absolute flex items-center" style={{ top: 8, right: 8, borderRadius: 999, color: "#fcfcfc" }}>
-              <button type="button" className="icon-button" aria-label={muted ? "Unmute the game" : "Mute the game"} title={muted ? "Unmute the game (⌘M)" : "Mute the game (⌘M)"} onClick={toggleMute}><Icon name={muted ? "speakerMute" : "speaker"} /></button>
-              <button type="button" className="icon-button" aria-label="Back to the full window" title="Back to the full window (⇧⌘M)" onClick={() => changeMini(false)}><Icon name="fullScreen" /></button>
+              <button type="button" className="icon-button" aria-label={muted ? "Unmute the game" : "Mute the game"} title={muted ? `Unmute the game (${shortcut("M")})` : `Mute the game (${shortcut("M")})`} onClick={toggleMute}><Icon name={muted ? "speakerMute" : "speaker"} /></button>
+              <button type="button" className="icon-button" aria-label="Back to the full window" title={`Back to the full window (${shortcut("M", true)})`} onClick={() => changeMini(false)}><Icon name="fullScreen" /></button>
             </div>
           </div>
         )}

@@ -6,6 +6,7 @@ import logoCursorDark from "../assets/agents/cursor-dark.svg";
 import logoCodex from "../assets/agents/codex.svg";
 import logoCodexDark from "../assets/agents/codex-dark.svg";
 import logoGemini from "../assets/agents/gemini-cli.svg";
+import { computer } from "@/lib/os";
 
 export type NewsArt =
   | { kind: "logos"; logos: { light: string; dark: string }[] }
@@ -60,7 +61,7 @@ export const NEWS: [News, ...News[]] = [
     id: "notifications",
     title: "Your phone's notifications, here",
     hero: { pattern: "prism", colors: ["#fb923c", "#ec4899", "#a78bfa"], dark: ["#fb923c", "#f43f5e", "#fbbf24"] },
-    body: "New notifications from the phone show up on your Mac. One-time codes get a Copy code button, and Open on phone jumps straight to the app.",
+    body: `New notifications from the phone show up on your ${computer}. One-time codes get a Copy code button, and Open on phone jumps straight to the app.`,
     art: { kind: "tiles", tiles: [{ icon: "alert", tone: "g-orange" }, { icon: "copy", tone: "g-green" }] },
     action: { kind: "view", label: "See notifications", view: { kind: "notifications" } },
   },

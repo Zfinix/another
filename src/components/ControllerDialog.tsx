@@ -7,6 +7,7 @@ import { ControllerMap } from "@/components/ControllerMap";
 import { useController } from "@/hooks/useController";
 import { usePs5Feel } from "@/hooks/usePs5Feel";
 import { usePs5Keys } from "@/hooks/usePs5Keys";
+import { isMac } from "@/lib/os";
 import { controllerLabel, VIBRATION, type Feel } from "@/lib/ps5";
 import { assignKey, canAssign, CONTROLS, DEFAULT_KEYS, heldControls, swapView, type Control } from "@/lib/ps5Buttons";
 
@@ -38,7 +39,7 @@ export function ControllerDialog({ open, onClose }: ControllerDialogProps) {
       setTyped(0);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || !canAssign(e.code)) return;
+      if ((isMac ? e.metaKey : e.ctrlKey) || !canAssign(e.code)) return;
       const down = e.type === "keydown";
       if (editing) {
         e.preventDefault();

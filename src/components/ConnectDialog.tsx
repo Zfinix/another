@@ -5,6 +5,7 @@ import { Icon } from "@/components/Icon";
 import { InputOTP } from "@/components/ui/input-otp";
 import { cleanError } from "@/lib/errors";
 import type { ShowToast, TailnetPeer } from "../types";
+import { computer } from "@/lib/os";
 
 type Tab = "qr" | "address" | "pair" | "tailnet";
 
@@ -285,7 +286,7 @@ export function ConnectDialog({ open, onOpenChange, peers, wifiPort, onConnected
         <div className="flex flex-col gap-2">
           <div className="label">Phones on your tailnet</div>
           <div className="list">
-            {!peers && <div className="row" style={{ color: "var(--muted)", fontWeight: 400 }}><span>Tailscale is not running on this Mac</span></div>}
+            {!peers && <div className="row" style={{ color: "var(--muted)", fontWeight: 400 }}><span>Tailscale is not running on this {computer}</span></div>}
             {peers && peers.length === 0 && <div className="row" style={{ color: "var(--muted)", fontWeight: 400 }}><span>No phones on your tailnet</span></div>}
             {peers?.map((p) => (
               <button key={p.address} type="button" className="row row--icon" disabled={!p.online} onClick={() => setPeer(p.address)} style={peer === p.address ? { boxShadow: "inset 0 0 0 2px var(--accent)" } : undefined}>

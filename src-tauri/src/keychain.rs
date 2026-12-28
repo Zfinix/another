@@ -1,4 +1,4 @@
-//! Secrets in the Mac's Keychain.
+//! Secrets in the Mac's Keychain, Windows Credential Manager or the Linux desktop's keyring.
 
 use anyhow::{bail, Result};
 
@@ -20,12 +20,25 @@ pub fn read(service: &str, account: &str) -> Result<Option<String>> {
     }
 }
 
+/// Runs on a thread of its own, since the Linux keyring waits on a runtime and cannot start one inside another.
 #[cfg(not(target_os = "macos"))]
-pub fn save(_service: &str, _account: &str, _secret: &str) -> Result<()> {
-    bail!("This only works on a Mac")
+fn entry<T: Send>(service: &str, account: &str, run: impl FnOnce(keyring::Entry) -> keyring::Result<T> + Send) -> Option<keyring::Result<T>> {
+    std::thread::scope(|scope| scope.spawn(|| keyring::Entry::new(service, account).and_then(run)).join().ok())
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn read(_service: &str, _account: &str) -> Result<Option<String>> {
-    Ok(None)
+pub fn save(service: &str, account: &str, secret: &str) -> Result<()> {
+    match entry(service, account, |entry| entry.set_password(secret)) {
+        Some(Ok(())) => Ok(()),
+        _ => bail!("Could not save to your system's password store"),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read(service: &str, account: &str) -> Result<Option<String>> {
+    match entry(service, account, |entry| entry.get_password()) {
+        Some(Ok(secret)) => Ok(Some(secret)),
+        Some(Err(keyring::Error::NoEntry)) => Ok(None),
+        _ => bail!("Could not read from your system's password store"),
+    }
 }

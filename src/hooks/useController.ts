@@ -6,7 +6,7 @@ type ControllerEvent = ({ event: "controller" } & Controller) | { event: "presse
 
 let watches = 0;
 
-/** The controller connected to this Mac and what is pressed on it, while `active`. */
+/** The controller connected to this computer and what is pressed on it, while `active`. */
 export function useController(active: boolean) {
   const [controller, setController] = useState<Controller | null>(null);
   const [pressed, setPressed] = useState(0);

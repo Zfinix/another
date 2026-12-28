@@ -8,6 +8,7 @@ import type { Console } from "@/lib/ps5";
 import type { Device, TailnetPeer, View } from "../types";
 import { getDeviceNickname } from "../types";
 import logo from "../assets/logo.png";
+import { shortcut } from "@/lib/os";
 
 export interface DeviceActions {
   mirror: (device: Device) => void;
@@ -96,7 +97,7 @@ export function Sidebar({
       <label className="field">
         <Icon name="search" />
         <input ref={searchRef} placeholder="Search" aria-label="Search devices and macros" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQuery("")} spellCheck={false} />
-        <span className="kbd">⌘F</span>
+        <span className="kbd">{shortcut("F")}</span>
       </label>
 
       <nav className="scroll flex-1 min-h-0 flex flex-col gap-4">
@@ -136,7 +137,7 @@ export function Sidebar({
                     <span className="count">{KIND_LABEL[kind]}</span>
                   </ContextMenu.Trigger>
                   <MenuPopup context width={240}>
-                    <MenuItem icon="play" label="Mirror" keys="⌘↩" disabled={unauthorized} onClick={() => actions.mirror(d)} />
+                    <MenuItem icon="play" label="Mirror" keys={shortcut("↩")} disabled={unauthorized} onClick={() => actions.mirror(d)} />
                     <MenuItem icon="edit" label="Rename" onClick={() => startRename(d)} />
                     {getDeviceNickname(d.serial) && <MenuItem icon="refresh" label="Reset name" onClick={() => actions.rename(d.serial, "")} />}
                     <MenuItem icon="copy" label={kind === "usb" ? "Copy serial" : "Copy address"} onClick={() => actions.copyAddress(d)} />
@@ -212,7 +213,7 @@ export function Sidebar({
         <button type="button" className="item" style={{ color: "var(--muted)" }} onClick={onOpenSettings}>
           <Icon name="settings" />
           <span className="flex-1 text-left">Settings</span>
-          <span className="kbd">⌘,</span>
+          <span className="kbd">{shortcut(",")}</span>
         </button>
       </div>
     </aside>

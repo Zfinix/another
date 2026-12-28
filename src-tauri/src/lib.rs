@@ -22,6 +22,9 @@ mod keychain;
 mod live_keys;
 #[cfg(target_os = "macos")]
 mod mini;
+#[cfg(not(target_os = "macos"))]
+#[path = "mini_any.rs"]
+mod mini;
 mod ps5;
 #[cfg(target_os = "macos")]
 mod touch_sticks;
@@ -258,7 +261,6 @@ pub fn run() {
                     ps5::leave_trackpad(&label);
                     ps5::end(&label);
                     ps5::unwatch(&label);
-                    #[cfg(target_os = "macos")]
                     mini::forget(&label);
                     native_video::forget(&label);
                     video::set_record_feed(&label, false);
@@ -347,6 +349,7 @@ pub fn run() {
             ps5::ps5_forget,
             ps5::ps5_preview,
             ps5::ps5_connect,
+            ps5::ps5_refresh,
             ps5::ps5_keys,
             ps5::ps5_mute,
             ps5::ps5_mic,

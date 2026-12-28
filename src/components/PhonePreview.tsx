@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/Icon";
+import { shortcut } from "@/lib/os";
 
 interface PhonePreviewProps {
   image: string | null;
@@ -47,7 +48,7 @@ export function PhonePreview({ image, dimmed, secondary, onMirror, mirrorDisable
                 {secondary.busy ? <span className="spinner" /> : secondary.label}
               </button>
             )}
-            <button type="button" className="button button--primary" title="Mirror (⌘↩)" style={{ width: "100%", height: 40, borderRadius: BUTTON_RADIUS }} onClick={() => !mirrorBusy && onMirror()} disabled={mirrorDisabled}>
+            <button type="button" className="button button--primary" title={`Mirror (${shortcut("↩")})`} style={{ width: "100%", height: 40, borderRadius: BUTTON_RADIUS }} onClick={() => !mirrorBusy && onMirror()} disabled={mirrorDisabled}>
               {mirrorBusy ? <span className="spinner" style={{ borderColor: "rgba(255,255,255,.3)", borderTopColor: "#fff" }} /> : mirrorLabel ?? <><Icon name="playOn" />Mirror</>}
             </button>
           </div>

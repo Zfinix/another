@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import type { IconName } from "@/lib/icons";
 import { Battery } from "@/components/Battery";
 import type { DeviceFact } from "@/lib/devices";
+import { computer } from "@/lib/os";
 
 export interface DeviceViewProps {
   title: string;
@@ -93,8 +94,8 @@ export function DeviceView(props: DeviceViewProps) {
             <div className="label">Start with</div>
             <div className="list">
               <CellSelect label="Profile" value={profile.value} options={profile.options} onChange={profile.onChange} icon={{ name: "person", tone: "g-teal" }} />
-              <IconCell icon="speaker" tone="g-pink" label="Play phone audio on this Mac">
-                <Switch checked={audio.checked} onCheckedChange={audio.onChange} label="Play phone audio on this Mac" />
+              <IconCell icon="speaker" tone="g-pink" label={`Play phone audio on this ${computer}`}>
+                <Switch checked={audio.checked} onCheckedChange={audio.onChange} label={`Play phone audio on this ${computer}`} />
               </IconCell>
               <IconCell icon="sun" tone="g-orange" label="Keep the phone awake">
                 <Switch checked={awake.checked} onCheckedChange={awake.onChange} label="Keep the phone awake" />
