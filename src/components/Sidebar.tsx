@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ContextMenu, MenuPopup, MenuItem, MenuSeparator } from "@/components/ui/menu";
+import { ContextMenu, Menu, MenuPopup, MenuItem, MenuSeparator } from "@/components/ui/menu";
 import { Icon } from "@/components/Icon";
 import { DeviceTile } from "@/components/DeviceTile";
 import { deviceKind, deviceMaker, deviceName, peerMaker, KIND_LABEL } from "@/lib/devices";
@@ -89,6 +89,13 @@ export function Sidebar({
     if (renaming) actions.rename(renaming, draft);
     setRenaming(null);
   };
+
+  const connect = (
+    <>
+      <Icon name="add" />
+      <span className="flex-1 text-left">Connect</span>
+    </>
+  );
 
   return (
     <aside className="flex-[0_0_232px] min-w-0 px-3 pb-3 box-border flex flex-col gap-4 overflow-hidden">
@@ -209,15 +216,16 @@ export function Sidebar({
       </nav>
 
       <div className="flex flex-col gap-0.5">
-        <button type="button" className="item" style={{ color: "var(--muted)" }} onClick={onConnectByAddress}>
-          <Icon name="add" />
-          <span className="flex-1 text-left">Connect a phone</span>
-        </button>
-        {onConnectConsole && (
-          <button type="button" className="item" style={{ color: "var(--muted)" }} onClick={onConnectConsole}>
-            <Icon name="add" />
-            <span className="flex-1 text-left">Connect a console</span>
-          </button>
+        {onConnectConsole ? (
+          <Menu.Root>
+            <Menu.Trigger className="item" style={{ color: "var(--muted)" }}>{connect}</Menu.Trigger>
+            <MenuPopup side="top" width={208}>
+              <MenuItem icon="phone" label="Phone" onClick={onConnectByAddress} />
+              <MenuItem icon="games" label="Console" onClick={onConnectConsole} />
+            </MenuPopup>
+          </Menu.Root>
+        ) : (
+          <button type="button" className="item" style={{ color: "var(--muted)" }} onClick={onConnectByAddress}>{connect}</button>
         )}
         <button type="button" className="item" style={{ color: "var(--muted)" }} onClick={onOpenSettings}>
           <Icon name="settings" />

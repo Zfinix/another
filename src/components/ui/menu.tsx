@@ -16,7 +16,7 @@ export function MenuPopup({ children, width, side = "bottom", align = "start", c
   return (
     <Parts.Portal>
       <Parts.Positioner side={side} align={align} sideOffset={6} className="z-100 outline-none">
-        <Parts.Popup className="glass menu rise" style={width ? { width } : undefined}>
+        <Parts.Popup className="glass menu rise" style={width ? { width, minWidth: 0 } : undefined}>
           {children}
         </Parts.Popup>
       </Parts.Positioner>
