@@ -2,6 +2,7 @@ use anyhow::{anyhow, Result};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::process::Output;
 use std::sync::{Mutex, OnceLock};
 use tokio::process::Command;
 
@@ -11,6 +12,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static REFRESH_RATES: OnceLock<Mutex<HashMap<String, f32>>> = OnceLock::new();
 
 const REFRESH_RATE_KEYS: [&str; 4] = ["fps=", "renderFrameRate ", "refreshRate=", "refreshRate "];
@@ -73,12 +75,23 @@ fn adb_command() -> Command {
     cmd
 }
 
+async fn adb_output(args: &[&str]) -> Result<Output> {
+    adb_command().args(args).output().await.map_err(|e| anyhow!("Failed to run adb: {}", e))
+}
+
+fn lost_the_start(stderr: &str) -> bool {
+    stderr.contains("failed to start daemon") || stderr.contains("cannot connect to daemon")
+}
+
 async fn run_adb(args: &[&str]) -> Result<Vec<u8>> {
-    let output = adb_command()
-        .args(args)
-        .output()
-        .await
-        .map_err(|e| anyhow!("Failed to run adb: {}", e))?;
+    let mut output = adb_output(args).await?;
+    // Commands that start the adb server at the same time all fail but one, so start it in turn.
+    if !output.status.success() && lost_the_start(&String::from_utf8_lossy(&output.stderr)) {
+        let turn = STARTING.lock().await;
+        adb_output(&["start-server"]).await?;
+        drop(turn);
+        output = adb_output(args).await?;
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -690,7 +703,14 @@ pub async fn peak_refresh_rate(serial: &str) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{failure_reason, parse_mdns_services, parse_peak_refresh_rate, CONNECT_SERVICE, PAIRING_SERVICE};
+    use super::{failure_reason, lost_the_start, parse_mdns_services, parse_peak_refresh_rate, CONNECT_SERVICE, PAIRING_SERVICE};
+
+    #[test]
+    fn knows_when_another_command_was_starting_adb() {
+        let raced = "* daemon not running; starting now at tcp:5037\nADB server didn't ACK\n* failed to start daemon\nadb: failed to check server version: cannot connect to daemon\n";
+        assert!(lost_the_start(raced));
+        assert!(!lost_the_start("* daemon not running; starting now at tcp:5037\n* daemon started successfully\nadb: device 'x' not found\n"));
+    }
 
     #[test]
     fn parses_device_facts() {
