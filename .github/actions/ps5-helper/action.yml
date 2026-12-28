@@ -1,0 +1,53 @@
+name: PS5 helper
+description: Builds another-ps5 for the runner and puts it where Tauri bundles sidecar binaries
+
+runs:
+  using: composite
+  steps:
+    - name: Install Linux dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential cmake ninja-build pkg-config nasm python3-venv protobuf-compiler \
+          libssl-dev libopus-dev libjson-c-dev libminiupnpc-dev libevent-dev zlib1g-dev libva-dev libasound2-dev \
+          libpulse-dev libudev-dev libusb-1.0-0-dev libdbus-1-dev
+
+    - name: Install macOS dependencies
+      if: runner.os == 'macOS'
+      shell: bash
+      run: brew install cmake ninja pkg-config protobuf openssl@3 opus json-c miniupnpc libevent
+
+    - name: Install Windows dependencies
+      if: runner.os == 'Windows'
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: CLANG64
+        install: diffutils git make nasm tar
+        pacboy: >-
+          clang:p cmake:p ninja:p pkgconf:p python:p protobuf:p
+          openssl:p opus:p json-c:p miniupnpc:p libevent:p zlib:p
+
+    - name: Build on Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: bash ps5/portable/build.sh
+
+    - name: Build on macOS
+      if: runner.os == 'macOS'
+      shell: bash
+      run: sh ps5/build.sh
+
+    - name: Build on Windows
+      if: runner.os == 'Windows'
+      shell: msys2 {0}
+      run: bash ps5/portable/build.sh
+
+    - name: Place it for Tauri
+      shell: bash
+      run: |
+        TRIPLE=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+        EXE=""
+        if [ "$RUNNER_OS" = Windows ]; then EXE=.exe; fi
+        mkdir -p src-tauri/binaries
+        cp "ps5/build/another-ps5$EXE" "src-tauri/binaries/another-ps5-$TRIPLE$EXE"

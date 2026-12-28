@@ -1,0 +1,179 @@
+name: Beta
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+-beta*"
+
+permissions:
+  contents: read
+
+env:
+  CONFIG: src-tauri/tauri.beta.conf.json
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest runner, so the AppImage links a glibc old enough to run anywhere.
+          - name: linux
+            runner: ubuntu-22.04
+            bundles: deb,rpm,appimage
+          # An MSI cannot carry a beta version number.
+          - name: windows
+            runner: windows-latest
+            bundles: nsis
+          - name: macos-arm64
+            runner: macos-latest
+            bundles: app,dmg
+          - name: macos-intel
+            runner: macos-15-intel
+            bundles: app,dmg
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version matches the tag
+        if: github.event_name == 'push'
+        shell: bash
+        run: test "$(jq -r .version "$CONFIG" | tr -d '\r')" = "$GITHUB_REF_NAME"
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libasound2-dev libayatana-appindicator3-dev xvfb imagemagick
+
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> src-tauri/target"
+
+      - name: Download adb
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) SYSTEM=linux FILES=(adb) ;;
+            macOS) SYSTEM=darwin FILES=(adb) ;;
+            Windows) SYSTEM=windows FILES=(adb.exe AdbWinApi.dll AdbWinUsbApi.dll) ;;
+          esac
+          curl -fsSL --retry 3 -o platform-tools.zip "https://dl.google.com/android/repository/platform-tools-latest-$SYSTEM.zip"
+          unzip -jo platform-tools.zip "${FILES[@]/#/platform-tools/}" -d src-tauri/resources/
+          rm platform-tools.zip
+
+      - name: Build the PS5 helper
+        uses: ./.github/actions/ps5-helper
+
+      - name: Build
+        if: runner.os != 'macOS'
+        shell: bash
+        run: bun run tauri build --bundles ${{ matrix.bundles }} --config "$CONFIG"
+
+      - name: Build and sign
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bun run tauri build --bundles ${{ matrix.bundles }} --config "$CONFIG"
+
+      - name: Collect the installers
+        shell: bash
+        run: |
+          mkdir -p installers screenshots
+          find target src-tauri/target -path '*/release/bundle/*' -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.dmg' \) -exec cp {} installers/ \; 2>/dev/null || true
+          ls -l installers
+          test -n "$(ls installers)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          path: installers/
+          if-no-files-found: error
+
+      - name: Install and start it on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./installers/*.deb
+          HELPER=$(dpkg -L "$(dpkg-deb -f installers/*.deb Package)" | grep '/another-ps5$')
+          "$HELPER" discover
+          cp installers/*.AppImage "$RUNNER_TEMP/another.AppImage"
+          chmod +x "$RUNNER_TEMP/another.AppImage"
+          (cd "$RUNNER_TEMP" && ./another.AppImage --appimage-extract > /dev/null && ./squashfs-root/usr/bin/another-ps5 discover)
+          APP=$(dpkg -L "$(dpkg-deb -f installers/*.deb Package)" | grep -i '/bin/another$')
+          Xvfb :5 -screen 0 1440x900x24 &
+          sleep 2
+          DISPLAY=:5 "$APP" &
+          PID=$!
+          sleep 20
+          DISPLAY=:5 import -window root screenshots/linux.png
+          kill -0 $PID
+
+      - name: Install and start it on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item installers\*-setup.exe).FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $folder = Split-Path (Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter another-ps5.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          & "$folder\another-ps5.exe" discover
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $app = Start-Process "$folder\Another.exe" -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $picture.Save("$PWD\screenshots\windows.png")
+          if ($app.HasExited) { exit 1 }
+
+      - name: Start it on macOS
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" installers/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/Another.app" "$RUNNER_TEMP/"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Another.app"
+          "$RUNNER_TEMP/Another.app/Contents/MacOS/another-ps5" login-url > /dev/null
+          open "$RUNNER_TEMP/Another.app"
+          sleep 20
+          screencapture -x screenshots/${{ matrix.name }}.png || true
+          pgrep -f "$RUNNER_TEMP/Another.app/Contents/MacOS/"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: screenshots/
+          if-no-files-found: ignore
+
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: installers
+          merge-multiple: true
+
+      - name: Publish the beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          NAME="${GITHUB_REF_NAME/-beta/ beta}"
+          gh release create "$GITHUB_REF_NAME" installers/* --prerelease --latest=false --verify-tag \
+            --title "Another ${NAME/beta./beta }" \
+            --notes "A test version with PS5 Remote Play for Windows, Linux and Mac."
