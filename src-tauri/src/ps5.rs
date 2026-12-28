@@ -211,8 +211,18 @@ fn merge(paired: &[PairedConsole], mut found: Vec<FoundConsole>) -> Vec<Console>
     consoles
 }
 
-async fn discover() -> Result<Vec<FoundConsole>> {
-    Ok(serde_json::from_value(ask("discover", json!({})).await?)?)
+/// Asks the whole network, and these addresses directly for networks that drop the broadcast.
+async fn discover(hosts: &[&str]) -> Result<Vec<FoundConsole>> {
+    Ok(serde_json::from_value(ask("discover", json!({ "hosts": hosts })).await?)?)
+}
+
+async fn discover_with(paired: &[PairedConsole]) -> Result<Vec<FoundConsole>> {
+    let hosts: Vec<&str> = paired.iter().map(|c| c.host.as_str()).collect();
+    discover(&hosts).await
+}
+
+fn console_at(consoles: Vec<Console>, host: &str) -> Option<Console> {
+    consoles.into_iter().find(|c| c.host == host && c.state != "offline")
 }
 
 #[tauri::command]
@@ -220,7 +230,8 @@ pub async fn ps5_consoles(app: AppHandle) -> Result<Consoles, String> {
     if helper_path().is_none() {
         return Ok(Consoles { available: false, signed_in: false, away: false, consoles: Vec::new() });
     }
-    let found = discover().await.map_err(|e| e.to_string())?;
+    let store = read_store(&app);
+    let found = discover_with(&store.consoles).await.map_err(|e| e.to_string())?;
     let store = read_store(&app);
     Ok(Consoles {
         available: true,
@@ -228,6 +239,14 @@ pub async fn ps5_consoles(app: AppHandle) -> Result<Consoles, String> {
         away: store.away,
         consoles: merge(&store.consoles, found),
     })
+}
+
+/// The PS5 at an address someone typed.
+#[tauri::command]
+pub async fn ps5_find(app: AppHandle, host: String) -> Result<Console, String> {
+    let host = host.trim().parse::<std::net::Ipv4Addr>().map_err(|_| "Type an address like 192.168.1.24")?.to_string();
+    let found = discover(&[&host]).await.map_err(|e| e.to_string())?;
+    console_at(merge(&read_store(&app).consoles, found), &host).ok_or_else(|| "No PS5 answered there. Check it is on or in rest mode".into())
 }
 
 async fn finish_sign_in(app: &AppHandle, link: &str) -> Result<()> {
@@ -426,7 +445,7 @@ pub async fn ps5_connect(
     let app = window.app_handle().clone();
     let mut console = read_store(&app).consoles.into_iter().find(|c| c.id == id).ok_or("Pair this PS5 first")?;
     let mut away = None;
-    if let Some(live) = discover().await.ok().and_then(|found| found.into_iter().find(|f| f.id == id)) {
+    if let Some(live) = discover(&[&console.host]).await.ok().and_then(|found| found.into_iter().find(|f| f.id == id)) {
         console.host = live.host;
     } else {
         away = away_request(&app, &console).await;
@@ -962,6 +981,14 @@ mod tests {
         let consoles = merge(&[paired("A")], vec![found("C", "192.168.1.4"), found("B", "192.168.1.3")]);
         let listed: Vec<_> = consoles.iter().map(|c| (c.id.as_str(), c.state.as_str(), c.paired)).collect();
         assert_eq!(listed, [("A", "offline", true), ("B", "ready", false), ("C", "ready", false)]);
+    }
+
+    #[test]
+    fn a_typed_address_finds_only_a_console_that_answered_there() {
+        let list = || merge(&[paired("A")], vec![found("B", "192.168.1.3")]);
+        assert_eq!(console_at(list(), "192.168.1.3").map(|c| c.id).as_deref(), Some("B"));
+        assert!(console_at(list(), "192.168.1.2").is_none());
+        assert!(console_at(list(), "192.168.1.4").is_none());
     }
 
     #[test]

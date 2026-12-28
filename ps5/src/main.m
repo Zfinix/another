@@ -120,7 +120,8 @@ static void on_discovered(ChiakiDiscoveryHost *host, void *user)
 	}
 }
 
-static NSArray *discover(const char *address, int rounds)
+/// The consoles that answer at any of these addresses.
+static NSArray *discover(NSArray *addresses, int rounds)
 {
 	NSMutableDictionary *found = [NSMutableDictionary dictionary];
 	ChiakiDiscovery discovery;
@@ -130,14 +131,17 @@ static NSArray *discover(const char *address, int rounds)
 	if(chiaki_discovery_thread_start(&thread, &discovery, on_discovered, (__bridge void *)found) == CHIAKI_ERR_SUCCESS)
 	{
 		struct sockaddr_in target = { .sin_family = AF_INET, .sin_port = htons(CHIAKI_DISCOVERY_PORT_PS5) };
-		inet_pton(AF_INET, address, &target.sin_addr);
 		ChiakiDiscoveryPacket packet = {
 			.cmd = CHIAKI_DISCOVERY_CMD_SRCH,
 			.protocol_version = CHIAKI_DISCOVERY_PROTOCOL_VERSION_PS5,
 		};
 		for(int i = 0; i < rounds; i++)
 		{
-			chiaki_discovery_send(&discovery, &packet, (struct sockaddr *)&target, sizeof(target));
+			for(id address in addresses)
+			{
+				if([address isKindOfClass:NSString.class] && inet_pton(AF_INET, [address UTF8String], &target.sin_addr) == 1)
+					chiaki_discovery_send(&discovery, &packet, (struct sockaddr *)&target, sizeof(target));
+			}
 			usleep(350 * 1000);
 		}
 		chiaki_discovery_thread_stop(&thread);
@@ -265,6 +269,13 @@ static void on_pairing(ChiakiRegistEvent *event, void *user)
 		pairing->host = *event->registered_host;
 	}
 	dispatch_semaphore_signal(pairing->done);
+}
+
+static int cmd_discover(void)
+{
+	id hosts = read_request()[@"hosts"];
+	NSArray *addresses = @[ @"255.255.255.255" ];
+	return answer(discover([hosts isKindOfClass:NSArray.class] ? [addresses arrayByAddingObjectsFromArray:hosts] : addresses, 3));
 }
 
 static int cmd_pair(void)
@@ -1507,7 +1518,7 @@ static void read_commands(void)
 
 static NSString *state_of(const char *host)
 {
-	return [discover(host, 1).firstObject objectForKey:@"state"];
+	return [discover(@[ string_or_empty(host) ], 1).firstObject objectForKey:@"state"];
 }
 
 static bool wake(const char *host, const char *regist_key)
@@ -1776,7 +1787,7 @@ int main(int argc, char *argv[])
 			return fail(@"Could not start the PS5 engine");
 		NSString *command = argc > 1 ? @(argv[1]) : @"";
 		if([command isEqualToString:@"discover"])
-			return answer(discover("255.255.255.255", 3));
+			return cmd_discover();
 		if([command isEqualToString:@"login-url"])
 			return answer(@{ @"url" : login_url(), @"redirect" : REDIRECT });
 		if([command isEqualToString:@"token"])

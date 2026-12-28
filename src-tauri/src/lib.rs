@@ -341,6 +341,7 @@ pub fn run() {
             commands::send_files,
             commands::set_record_feed,
             ps5::ps5_consoles,
+            ps5::ps5_find,
             ps5::ps5_sign_in,
             ps5::ps5_sign_in_url,
             ps5::ps5_finish_sign_in,

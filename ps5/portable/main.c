@@ -181,8 +181,19 @@ static void on_discovered(ChiakiDiscoveryHost *host, void *user)
 	SDL_UnlockMutex(found->lock);
 }
 
-/// The consoles that answer, as a list.
-static json_object *discover(const char *address, int rounds)
+static void ask_at(ChiakiDiscovery *discovery, const char *address)
+{
+	struct sockaddr_in target = { .sin_family = AF_INET, .sin_port = htons(CHIAKI_DISCOVERY_PORT_PS5) };
+	ChiakiDiscoveryPacket packet = {
+		.cmd = CHIAKI_DISCOVERY_CMD_SRCH,
+		.protocol_version = CHIAKI_DISCOVERY_PROTOCOL_VERSION_PS5,
+	};
+	if(inet_pton(AF_INET, address, &target.sin_addr) == 1)
+		chiaki_discovery_send(discovery, &packet, (struct sockaddr *)&target, sizeof(target));
+}
+
+/// The consoles that answer at the address, or at any of the other hosts, as a list.
+static json_object *discover(const char *address, json_object *hosts, int rounds)
 {
 	json_object *list = json_object_new_array();
 	ChiakiDiscovery discovery;
@@ -192,15 +203,16 @@ static json_object *discover(const char *address, int rounds)
 	ChiakiDiscoveryThread thread;
 	if(chiaki_discovery_thread_start(&thread, &discovery, on_discovered, &found) == CHIAKI_ERR_SUCCESS)
 	{
-		struct sockaddr_in target = { .sin_family = AF_INET, .sin_port = htons(CHIAKI_DISCOVERY_PORT_PS5) };
-		inet_pton(AF_INET, address, &target.sin_addr);
-		ChiakiDiscoveryPacket packet = {
-			.cmd = CHIAKI_DISCOVERY_CMD_SRCH,
-			.protocol_version = CHIAKI_DISCOVERY_PROTOCOL_VERSION_PS5,
-		};
+		size_t others = json_object_is_type(hosts, json_type_array) ? json_object_array_length(hosts) : 0;
 		for(int i = 0; i < rounds; i++)
 		{
-			chiaki_discovery_send(&discovery, &packet, (struct sockaddr *)&target, sizeof(target));
+			ask_at(&discovery, address);
+			for(size_t j = 0; j < others; j++)
+			{
+				const char *host = json_object_get_string(json_object_array_get_idx(hosts, j));
+				if(host)
+					ask_at(&discovery, host);
+			}
 			SDL_Delay(350);
 		}
 		chiaki_discovery_thread_stop(&thread);
@@ -394,6 +406,13 @@ static void on_pairing(ChiakiRegistEvent *event, void *user)
 		pairing->host = *event->registered_host;
 	}
 	SDL_SignalSemaphore(pairing->done);
+}
+
+static int cmd_discover(void)
+{
+	json_object *hosts = NULL;
+	json_object_object_get_ex(read_request(), "hosts", &hosts);
+	return answer(discover("255.255.255.255", hosts, 3));
 }
 
 static int cmd_pair(void)
@@ -1422,7 +1441,7 @@ static int SDLCALL read_commands(void *user)
 
 static bool is_ready(const char *host, bool *answered)
 {
-	json_object *found = discover(host, 1);
+	json_object *found = discover(host, NULL, 1);
 	json_object *console = json_object_array_length(found) ? json_object_array_get_idx(found, 0) : NULL;
 	*answered = console != NULL;
 	bool ready = !strcmp(text_of(console, "state"), "ready");
@@ -1822,7 +1841,7 @@ int main(int argc, char *argv[])
 		return fail("Could not start the PS5 engine");
 	const char *command = argc > 1 ? argv[1] : "";
 	if(!strcmp(command, "discover"))
-		return answer(discover("255.255.255.255", 3));
+		return cmd_discover();
 	if(!strcmp(command, "login-url"))
 		return cmd_login_url();
 	if(!strcmp(command, "token"))

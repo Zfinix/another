@@ -18,7 +18,7 @@ function Heading({ title, meta }: { title: string; meta: string }) {
   );
 }
 
-export function EmptyState({ onConnectByAddress }: { onConnectByAddress: () => void }) {
+export function EmptyState({ onConnectByAddress, onConnectConsole }: { onConnectByAddress: () => void; onConnectConsole?: () => void }) {
   return (
     <Panel>
       <img src={logo} alt="" draggable={false} style={{ width: 52, height: 52, margin: -2 }} />
@@ -28,7 +28,10 @@ export function EmptyState({ onConnectByAddress }: { onConnectByAddress: () => v
         <div className="row"><span>Turn on USB debugging</span><span className="value">2</span></div>
         <div className="row"><span>Tap Allow on the phone</span><span className="value">3</span></div>
       </div>
-      <button type="button" className="button button--primary self-start" onClick={onConnectByAddress}>Pair over Wi-Fi</button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="button button--primary" onClick={onConnectByAddress}>Pair over Wi-Fi</button>
+        {onConnectConsole && <button type="button" className="button button--secondary" onClick={onConnectConsole}>Connect a console</button>}
+      </div>
     </Panel>
   );
 }

@@ -27,6 +27,7 @@ import { DeviceView } from "./components/DeviceView";
 import { Ps5View } from "./components/Ps5View";
 import { Ps5AwayDialog } from "./components/Ps5AwayDialog";
 import { Ps5Dialog } from "./components/Ps5Dialog";
+import { ConnectConsoleDialog } from "./components/ConnectConsoleDialog";
 import { usePs5 } from "./hooks/usePs5";
 import { openPs5, type Console } from "./lib/ps5";
 import { cleanError } from "./lib/errors";
@@ -103,6 +104,7 @@ function App() {
   const [settingsPane, setSettingsPane] = useState<SettingsPane>("stream");
   const [showCommandBar, setShowCommandBar] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
+  const [showConnectConsole, setShowConnectConsole] = useState(false);
   const [pairing, setPairing] = useState<Console | null>(null);
   const [awayOpen, setAwayOpen] = useState(false);
   const ps5 = usePs5();
@@ -428,6 +430,13 @@ function App() {
   const playPs5 = (console: Console) => {
     openPs5(console).catch((e) => showToast(`Could not open ${console.name}`, "error", { detail: cleanError(e) }));
   };
+  const connectConsole = ps5.available ? () => { ps5.refresh(); setShowConnectConsole(true); } : undefined;
+  const connectPs5 = (console: Console) => {
+    setShowConnectConsole(false);
+    if (!console.paired) return setPairing(console);
+    setView({ kind: "console", id: console.id });
+    playPs5(console);
+  };
   const forgetPs5 = async (console: Console) => {
     await invoke("ps5_forget", { id: console.id }).catch((e) => showToast(`Could not forget ${console.name}`, "error", { detail: cleanError(e) }));
     ps5.refresh();
@@ -579,6 +588,7 @@ function App() {
     { id: "cmdbar", label: "Command bar", icon: "search", keys: [MOD, "K"], key: "k", section: "App", action: () => setShowCommandBar((s) => !s) },
     { id: "settings", label: "Settings", icon: "settings", keys: [MOD, ","], key: ",", section: "App", action: () => openSettings() },
     { id: "connect", label: "Connect a phone", icon: "qr", keywords: ["qr", "code", "pair", "wifi", "address"], keys: [], section: "App", action: () => setShowConnect(true) },
+    ...(connectConsole ? [{ id: "connect-console", label: "Connect a console", icon: "add" as const, keywords: ["ps5", "playstation", "pair", "remote play", "address"], keys: [], section: "App" as const, action: connectConsole }] : []),
     { id: "whats-new", label: "What's new", icon: "sparkle", keys: [], section: "App", action: () => setShowNews(true) },
     { id: "refresh", label: "Refresh devices", icon: "refresh", keys: [], section: "App", action: () => { refreshDevices(); tailnet.refresh(); } },
     { id: "theme", label: "Change the theme", icon: "sun", keys: [MOD, "T"], key: "t", section: "App", action: cycleTheme },
@@ -745,7 +755,7 @@ function App() {
       return <Ps5View console={selectedConsole} away={ps5.away} onAway={() => setAwayOpen(true)} onPair={() => setPairing(selectedConsole)} onPlay={() => playPs5(selectedConsole)} onForget={() => forgetPs5(selectedConsole)} />;
     }
     if (!devicesLoaded) return null;
-    return <Centered><EmptyState onConnectByAddress={() => setShowConnect(true)} /></Centered>;
+    return <Centered><EmptyState onConnectByAddress={() => setShowConnect(true)} onConnectConsole={connectConsole} /></Centered>;
   };
 
   return (
@@ -763,6 +773,7 @@ function App() {
             notificationCount={notifications.items.length}
             notificationsAvailable={!!onlineDevice}
             onConnectByAddress={() => setShowConnect(true)}
+            onConnectConsole={connectConsole}
             onOpenSettings={() => openSettings()}
           />
           <main className="card scroll flex-1 min-w-0 p-8">{mainContent()}</main>
@@ -813,12 +824,19 @@ function App() {
         onConnected={(serial) => { refreshDevices(); setView({ kind: "device", serial }); }}
         showToast={showToast}
       />
+      <ConnectConsoleDialog
+        open={showConnectConsole}
+        consoles={ps5.consoles}
+        away={ps5.away}
+        onClose={() => setShowConnectConsole(false)}
+        onSelect={connectPs5}
+      />
       <Ps5Dialog
         console={pairing}
         signedIn={ps5.signedIn}
         onClose={() => setPairing(null)}
         onSignedIn={ps5.refresh}
-        onPaired={(console) => { setPairing(null); ps5.refresh(); playPs5(console); }}
+        onPaired={(console) => { setPairing(null); ps5.refresh(); setView({ kind: "console", id: console.id }); playPs5(console); }}
       />
       <Ps5AwayDialog
         open={awayOpen}

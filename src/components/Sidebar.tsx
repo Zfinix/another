@@ -30,6 +30,8 @@ interface SidebarProps {
   notificationCount: number;
   notificationsAvailable: boolean;
   onConnectByAddress: () => void;
+  /** Missing when this build cannot play a console. */
+  onConnectConsole?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -50,6 +52,7 @@ export function Sidebar({
   notificationCount,
   notificationsAvailable,
   onConnectByAddress,
+  onConnectConsole,
   onOpenSettings,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
@@ -210,6 +213,12 @@ export function Sidebar({
           <Icon name="add" />
           <span className="flex-1 text-left">Connect a phone</span>
         </button>
+        {onConnectConsole && (
+          <button type="button" className="item" style={{ color: "var(--muted)" }} onClick={onConnectConsole}>
+            <Icon name="add" />
+            <span className="flex-1 text-left">Connect a console</span>
+          </button>
+        )}
         <button type="button" className="item" style={{ color: "var(--muted)" }} onClick={onOpenSettings}>
           <Icon name="settings" />
           <span className="flex-1 text-left">Settings</span>
