@@ -48,7 +48,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libasound2-dev libayatana-appindicator3-dev xvfb imagemagick x11-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libasound2-dev libayatana-appindicator3-dev xvfb imagemagick x11-utils gdb
 
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
@@ -128,7 +128,7 @@ jobs:
               sleep 2
               kill -0 $PID || return 1
               DISPLAY=:5 import -window root "screenshots/$1.png"
-              [ "$(identify -format %k "screenshots/$1.png")" -gt 50 ] && echo "$1: window drawn after ${SECONDS}s" && return 0
+              [ "$(identify -format %k "screenshots/$1.png")" -gt 1000 ] && echo "$1: window drawn after ${SECONDS}s" && return 0
             done
             DISPLAY=:5 xwininfo -root -tree
             cat /proc/$PID/wchan
@@ -136,9 +136,19 @@ jobs:
             return 1
           }
           SECONDS=0
+          timeout 60 dbus-monitor --session --profile > "$RUNNER_TEMP/dbus.log" 2>&1 &
           DISPLAY=:5 "$APP" &
           PID=$!
-          drawn linux && exit 0
+          (sleep 12; sudo gdb -p $PID -batch -ex 'thread apply all bt 25' 2>&1 | tee "$RUNNER_TEMP/stack.log" > /dev/null) &
+          STATUS=0
+          drawn linux || STATUS=1
+          if [ $SECONDS -gt 20 ]; then
+            echo "Slow to start. What it was doing after 12s:"
+            grep -A25 '^Thread 1 ' "$RUNNER_TEMP/stack.log" || tail -40 "$RUNNER_TEMP/stack.log"
+            echo "What it asked other programs:"
+            head -150 "$RUNNER_TEMP/dbus.log"
+          fi
+          [ $STATUS = 0 ] && exit 0
           kill $PID || true
           sleep 2
           SECONDS=0
