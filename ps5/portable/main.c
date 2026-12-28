@@ -791,7 +791,7 @@ static void report_controller(void)
 // Streaming
 
 #define WAKE_TIMEOUT_S 45
-#define CONNECT_ATTEMPTS 6
+#define CONNECT_ATTEMPTS 8
 #define CONNECT_RETRY_MS 2000
 #define STUCK_FRAMES 8
 #define REFRESH_INTERVAL_MS 500
@@ -802,6 +802,8 @@ static atomic_bool stopping;
 /// Set while a connection over the internet is being made, so closing the window can cancel it.
 static ChiakiHolepunchSession away_session;
 static ChiakiQuitReason quit_reason;
+/// Set once the console starts the stream or asks for a passcode, after which a failure is not a slow wake.
+static atomic_bool got_through;
 
 static void on_haptics(uint8_t *data, size_t size, void *user)
 {
@@ -821,6 +823,7 @@ static void on_event(ChiakiEvent *event, void *user)
 	switch(event->type)
 	{
 		case CHIAKI_EVENT_CONNECTED:
+			atomic_store(&got_through, true);
 		{
 			int size = RECEIVE_BUFFER_SIZE;
 			setsockopt(session.stream_connection.takion.sock, SOL_SOCKET, SO_RCVBUF, (const void *)&size, sizeof(size));
@@ -829,6 +832,7 @@ static void on_event(ChiakiEvent *event, void *user)
 		}
 		case CHIAKI_EVENT_LOGIN_PIN_REQUEST:
 		{
+			atomic_store(&got_through, true);
 			json_object *asked = new_event("login_pin");
 			json_object_object_add(asked, "incorrect", json_object_new_boolean(event->login_pin_request.pin_incorrect));
 			emit(asked);
@@ -1515,6 +1519,30 @@ static void emit_quit(const char *reason)
 	emit(event);
 }
 
+/// A console that just woke says it is ready before its stream is, then counts the failed try as
+/// someone playing for a few seconds. Both pass on their own.
+static bool worth_another_try(ChiakiQuitReason reason, bool away)
+{
+	if(reason == CHIAKI_QUIT_REASON_SESSION_REQUEST_CONNECTION_REFUSED)
+		return true;
+	if(away || atomic_load(&got_through))
+		return false;
+	switch(reason)
+	{
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_UNKNOWN:
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_IN_USE:
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_CRASH:
+		case CHIAKI_QUIT_REASON_CTRL_UNKNOWN:
+		case CHIAKI_QUIT_REASON_CTRL_CONNECT_FAILED:
+		case CHIAKI_QUIT_REASON_CTRL_CONNECTION_REFUSED:
+		case CHIAKI_QUIT_REASON_STREAM_CONNECTION_UNKNOWN:
+		case CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_DISCONNECTED:
+			return true;
+		default:
+			return false;
+	}
+}
+
 static void run_stream(json_object *request)
 {
 	ChiakiConnectInfo info = { .ps5 = true };
@@ -1574,6 +1602,7 @@ static void run_stream(json_object *request)
 		if(attempt > 0)
 			SDL_Delay(CONNECT_RETRY_MS);
 		quit_reason = CHIAKI_QUIT_REASON_NONE;
+		atomic_store(&got_through, false);
 		atomic_store(&last_frame, -1);
 		if(away && !(info.holepunch_session = chiaki_holepunch_session_init(text_of(away, "token"), &chiaki_logger)))
 			break;
@@ -1620,7 +1649,7 @@ static void run_stream(json_object *request)
 			emit_quit(problem);
 			return;
 		}
-		if(!started || quit_reason != CHIAKI_QUIT_REASON_SESSION_REQUEST_CONNECTION_REFUSED)
+		if(!started || !worth_another_try(quit_reason, away != NULL))
 			break;
 	}
 	emit_quit(quit_message(quit_reason));
