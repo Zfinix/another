@@ -91,7 +91,8 @@ fi
 
 if [ ! -d "$BUILD/venv" ]; then
   python3 -m venv "$BUILD/venv"
-  "$BUILD/venv/bin/pip" -q install protobuf setuptools
+  # The protoc in older Linux systems is too old for the engine, and this brings its own.
+  "$BUILD/venv/bin/pip" -q install protobuf setuptools $([ $SYSTEM = linux ] && echo grpcio-tools)
 fi
 PATH="$BUILD/venv/bin:$PATH"
 
