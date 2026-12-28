@@ -270,3 +270,18 @@ bun tauri build
 - **Core:** Rust, Tokio, rodio, VideoToolbox on macOS
 - **Phone:** the Another server (Kotlin) or scrcpy-server 2.7, over adb or a direct socket
 - **Agents:** an MCP server built on rmcp, and the `another` CLI
+
+## Credits and licences
+
+Another is [MIT licensed](LICENSE). The PS5 helper in [`ps5/`](ps5) is a separate program under the [AGPL-3.0](ps5/LICENSE), because it is built on chiaki-ng.
+
+Another would not exist without these projects:
+
+- [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) (AGPL-3.0), which the PS5 connection is built on. Our changes to it are in [`ps5/chiaki.patch`](ps5/chiaki.patch).
+- [scrcpy](https://github.com/Genymobile/scrcpy) (Apache-2.0), which the phone server learned from. [`server/NOTICE`](server/NOTICE) lists the parts we ported.
+- [FFmpeg](https://ffmpeg.org) (GPL-3.0), [x264](https://www.videolan.org/developers/x264.html) (GPL-2.0) and [SDL](https://www.libsdl.org) (Zlib), in the PS5 helper on Windows and Linux.
+- [Tauri](https://tauri.app) (MIT or Apache-2.0) and [Fluent System Icons](https://github.com/microsoft/fluentui-system-icons) (MIT).
+
+Every other library and its licence text is in [`licenses.txt`](src-tauri/resources/licenses.txt), which comes with the app and opens from **Settings > Licences**. Run `bun scripts/licenses.ts` after changing dependencies.
+
+Another is not made by, connected with or approved by Sony or Google. PlayStation, PS5 and DualSense are trademarks of Sony Interactive Entertainment Inc. Android is a trademark of Google LLC.
