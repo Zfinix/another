@@ -48,7 +48,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libasound2-dev libayatana-appindicator3-dev xvfb imagemagick
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libasound2-dev libayatana-appindicator3-dev xvfb imagemagick x11-utils
 
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
@@ -123,11 +123,30 @@ jobs:
           APP=$(dpkg -L "$(dpkg-deb -f installers/*.deb Package)" | grep -i '/bin/another$')
           Xvfb :5 -screen 0 1440x900x24 &
           sleep 2
+          drawn() {
+            for _ in $(seq 45); do
+              sleep 2
+              kill -0 $PID || return 1
+              DISPLAY=:5 import -window root "screenshots/$1.png"
+              [ "$(identify -format %k "screenshots/$1.png")" -gt 50 ] && echo "$1: window drawn after ${SECONDS}s" && return 0
+            done
+            DISPLAY=:5 xwininfo -root -tree
+            cat /proc/$PID/wchan
+            pgrep -af 'nother|ebkit|portal|dbus' || true
+            return 1
+          }
+          SECONDS=0
           DISPLAY=:5 "$APP" &
           PID=$!
-          sleep 20
-          DISPLAY=:5 import -window root screenshots/linux.png
-          kill -0 $PID
+          drawn linux && exit 0
+          kill $PID || true
+          sleep 2
+          SECONDS=0
+          DISPLAY=:5 WEBKIT_DISABLE_DMABUF_RENDERER=1 "$APP" &
+          PID=$!
+          drawn linux-without-dmabuf || true
+          echo "The window stayed blank"
+          exit 1
 
       - name: Install and start it on Windows
         if: runner.os == 'Windows'
