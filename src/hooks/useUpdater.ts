@@ -1,14 +1,18 @@
 import type { ShowToast } from "../types";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
 export function useUpdater(showToast: ShowToast) {
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
 
+  const running = useRef(false);
+
   const checkForUpdates = useCallback(
     async (silent = false) => {
-      if (checking || updating) return;
+      // Installing over a development build would replace the whole build folder.
+      if (import.meta.env.DEV || running.current) return;
+      running.current = true;
       setChecking(true);
       try {
         let update: Update | null = null;
@@ -32,11 +36,12 @@ export function useUpdater(showToast: ShowToast) {
       } catch (e) {
         if (!silent) showToast("Could not check for updates", "error", { detail: `${e}` });
       } finally {
+        running.current = false;
         setChecking(false);
         setUpdating(false);
       }
     },
-    [checking, updating, showToast],
+    [showToast],
   );
 
   return { checking, updating, checkForUpdates };

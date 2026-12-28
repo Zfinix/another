@@ -9,6 +9,7 @@ const KEEP_MS = 30000;
 export function usePs5() {
   const [consoles, setConsoles] = useState<Console[]>([]);
   const [signedIn, setSignedIn] = useState(false);
+  const [away, setAway] = useState(false);
   const seen = useRef(new Map<string, { console: Console; at: number }>());
 
   const load = useCallback(async () => {
@@ -21,6 +22,7 @@ export function usePs5() {
     const next = [...seen.current.values()].map((entry) => entry.console);
     setConsoles((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     setSignedIn(found.signed_in);
+    setAway(found.away);
     return found.available;
   }, []);
 
@@ -39,5 +41,5 @@ export function usePs5() {
   }, [load]);
 
   const refresh = useCallback(() => { load().catch(() => { }); }, [load]);
-  return { consoles, signedIn, refresh };
+  return { consoles, signedIn, away, refresh };
 }

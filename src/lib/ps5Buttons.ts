@@ -44,6 +44,13 @@ export function heldControls(codes: ReadonlySet<string>, keys: KeyMap) {
   return mask;
 }
 
+/** Trades Create and the touchpad in a mask. */
+export function swapView(mask: number) {
+  const { create, touchpad } = CONTROLS;
+  const kept = mask & ~(create.bit | touchpad.bit);
+  return kept | (mask & create.bit ? touchpad.bit : 0) | (mask & touchpad.bit ? create.bit : 0);
+}
+
 /** Puts a control on a key. A control already on that key takes the old one, so none is left without. */
 export function assignKey(keys: KeyMap, control: Control, code: string): KeyMap {
   const next = { ...keys, [control]: code };

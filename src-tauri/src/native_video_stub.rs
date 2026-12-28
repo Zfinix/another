@@ -18,8 +18,24 @@ impl NativeVideo {
         Ok(())
     }
 
+    pub fn pictures(&self) -> Pictures {
+        Pictures
+    }
+
     pub fn has_picture(&self) -> bool {
         false
+    }
+}
+
+pub struct Pictures;
+
+impl Pictures {
+    pub fn ended(&self) -> bool {
+        true
+    }
+
+    pub fn take(&self) -> Option<Vec<u8>> {
+        None
     }
 }
 

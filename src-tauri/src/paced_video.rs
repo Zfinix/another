@@ -36,7 +36,7 @@ const SLOWEST_SMOOTH_REFRESH: f64 = 1.0 / 90.0;
 const MAX_SMOOTH_GAP: f64 = 0.025;
 const MICROS: f64 = 1_000_000.0;
 
-type Frame = CFRetained<CVPixelBuffer>;
+pub(crate) type Frame = CFRetained<CVPixelBuffer>;
 
 struct Job {
     previous: (f64, Frame),
@@ -110,6 +110,10 @@ impl Presenter {
 
     pub fn has_picture(&self) -> bool {
         self.0.last.lock().is_ok_and(|last| last.is_some())
+    }
+
+    pub fn latest(&self) -> Option<Frame> {
+        self.0.last.lock().ok()?.as_ref().map(|(_, frame)| frame.clone())
     }
 
     pub fn set_smooth(&self, on: bool) {

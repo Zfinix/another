@@ -2,9 +2,17 @@
 //! side keeps the paired consoles, opens the PlayStation sign-in and shows the helper's video in
 //! the calling window's native layer.
 
+use crate::clipboard;
+use crate::keychain;
+use crate::commands::MIRROR_MIN_SIZE;
+use crate::live_keys;
+#[cfg(target_os = "macos")]
+use crate::mini;
 use crate::native_video::{self, NativeVideo};
+use crate::twitch::SignIn;
 use crate::video::{self, FrameEvent, VideoCodec};
 use anyhow::{anyhow, bail, Context, Result};
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -13,7 +21,8 @@ use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, Notify};
@@ -21,12 +30,26 @@ use tokio::sync::{mpsc, oneshot, Notify};
 const HELPER: &str = "another-ps5";
 const STORE_FILE: &str = "ps5.json";
 const SIGN_IN_LABEL: &str = "ps5-sign-in";
+const SIGN_IN_END: &str = "https://remoteplay.dl.playstation.net/remoteplay/redirect";
 const HELPER_TIMEOUT: Duration = Duration::from_secs(45);
-const STOP_TIMEOUT: Duration = Duration::from_secs(3);
+/// Long enough to say goodbye to viewers and close a recording.
+const STOP_TIMEOUT: Duration = Duration::from_secs(6);
+const FIRST_PICTURE: Duration = Duration::from_secs(4);
+const PICTURE_EVERY: Duration = Duration::from_secs(10);
 const BIT_RATE_KBPS: u32 = 20_000;
+/// Low enough for the upload of most homes.
+const AWAY_BIT_RATE_KBPS: u32 = 8_000;
+const ACCOUNT_SERVICE: &str = "Another PlayStation sign-in";
+const ACCOUNT_NAME: &str = "playstation";
 
 /// Streams by the label of the window that shows them, as the way to send each helper a command.
 static STREAMS: LazyLock<Mutex<HashMap<String, mpsc::UnboundedSender<String>>>> = LazyLock::new(Default::default);
+
+/// The last copied sign-in address that was used.
+static TRIED_LINK: Mutex<String> = Mutex::new(String::new());
+
+/// Cancels the sign-in that is waiting for approval when it is dropped.
+static SIGNING_IN: LazyLock<Mutex<Option<oneshot::Sender<()>>>> = LazyLock::new(Default::default);
 
 /// Views that follow the Mac's controller, by window label and the view's own number.
 static WATCHERS: LazyLock<Mutex<HashMap<(String, u32), oneshot::Sender<()>>>> = LazyLock::new(Default::default);
@@ -43,6 +66,9 @@ struct PairedConsole {
 #[derive(Default, Serialize, Deserialize)]
 struct Store {
     account_id: Option<String>,
+    /// Whether the Keychain holds what is needed to reach consoles over the internet.
+    #[serde(default)]
+    away: bool,
     #[serde(default)]
     consoles: Vec<PairedConsole>,
 }
@@ -70,6 +96,7 @@ pub struct Console {
 pub struct Consoles {
     available: bool,
     signed_in: bool,
+    away: bool,
     consoles: Vec<Console>,
 }
 
@@ -183,13 +210,14 @@ async fn discover() -> Result<Vec<FoundConsole>> {
 #[tauri::command]
 pub async fn ps5_consoles(app: AppHandle) -> Result<Consoles, String> {
     if helper_path().is_none() {
-        return Ok(Consoles { available: false, signed_in: false, consoles: Vec::new() });
+        return Ok(Consoles { available: false, signed_in: false, away: false, consoles: Vec::new() });
     }
     let found = discover().await.map_err(|e| e.to_string())?;
     let store = read_store(&app);
     Ok(Consoles {
         available: true,
         signed_in: store.account_id.is_some(),
+        away: store.away,
         consoles: merge(&store.consoles, found),
     })
 }
@@ -198,7 +226,33 @@ async fn finish_sign_in(app: &AppHandle, link: &str) -> Result<()> {
     let account = ask("account", json!({ "link": link })).await?;
     let mut store = read_store(app);
     store.account_id = Some(text(&account, "account_id")?);
+    let kept = text(&account, "refresh_token").ok().filter(|token| !token.is_empty());
+    store.away = kept.is_some_and(|token| keychain::save(ACCOUNT_SERVICE, ACCOUNT_NAME, &token).is_ok());
     write_store(app, &store)
+}
+
+/// What the helper needs to find a console over the internet, or why it cannot.
+async fn away_request(app: &AppHandle, console: &PairedConsole) -> Option<Value> {
+    let store = read_store(app);
+    if !store.away {
+        return None;
+    }
+    let token = async {
+        let kept = keychain::read(ACCOUNT_SERVICE, ACCOUNT_NAME)?.unwrap_or_default();
+        let answer = ask("token", json!({ "refresh_token": kept })).await?;
+        if answer["signed_out"] == true {
+            let mut store = read_store(app);
+            store.away = false;
+            write_store(app, &store)?;
+            bail!("Your PlayStation sign-in ran out. Turn on Play away from home again");
+        }
+        keychain::save(ACCOUNT_SERVICE, ACCOUNT_NAME, &text(&answer, "refresh_token")?)?;
+        text(&answer, "token")
+    };
+    Some(match token.await {
+        Ok(token) => json!({ "token": token, "account_id": store.account_id, "name": console.name, "bitrate": AWAY_BIT_RATE_KBPS }),
+        Err(e) => json!({ "error": e.to_string() }),
+    })
 }
 
 /// Shows PlayStation's own sign-in page and waits for it to finish. The password only ever goes to
@@ -254,6 +308,35 @@ pub async fn ps5_finish_sign_in(app: AppHandle, link: String) -> Result<(), Stri
     finish_sign_in(&app, link.trim()).await.map_err(|e| e.to_string())
 }
 
+/// Whether copied text is the address the sign-in ends on, so nothing else on the clipboard is ever used.
+fn is_sign_in_link(text: &str) -> bool {
+    text.strip_prefix(SIGN_IN_END).is_some_and(|rest| {
+        rest.strip_prefix('?').is_some_and(|query| query.split('&').any(|part| part.strip_prefix("code=").is_some_and(|code| !code.is_empty())))
+            && rest.chars().all(|c| c.is_ascii_graphic())
+    })
+}
+
+/// Finishes a browser sign-in with the address that was just copied. False when there is none, or
+/// when it was tried before, since each one works once.
+#[tauri::command]
+pub async fn ps5_take_sign_in(app: AppHandle) -> Result<bool, String> {
+    let Some(text) = clipboard::read_text().await.map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    let link = text.trim();
+    if !is_sign_in_link(link) {
+        return Ok(false);
+    }
+    if let Ok(mut tried) = TRIED_LINK.lock() {
+        if *tried == link {
+            return Ok(false);
+        }
+        *tried = link.to_string();
+    }
+    finish_sign_in(&app, link).await.map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn ps5_pair(app: AppHandle, id: String, host: String, pin: String) -> Result<(), String> {
     let account = read_store(&app).account_id.ok_or("Sign in to PlayStation first")?;
@@ -274,8 +357,46 @@ pub async fn ps5_pair(app: AppHandle, id: String, host: String, pin: String) -> 
     pair.await.map_err(|e: anyhow::Error| e.to_string())
 }
 
+/// Only the characters a console's id is made of, so it cannot name a file somewhere else.
+fn picture_path(app: &AppHandle, id: &str) -> Result<PathBuf> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        bail!("That is not a console");
+    }
+    Ok(app.path().app_data_dir()?.join(format!("ps5-{}.jpg", id)))
+}
+
+/// Keeps the last picture of the game for the console's page.
+async fn keep_picture(app: AppHandle, id: String, pictures: native_video::Pictures) {
+    let Ok(path) = picture_path(&app, &id) else {
+        return;
+    };
+    let pictures = Arc::new(pictures);
+    tokio::time::sleep(FIRST_PICTURE).await;
+    while !pictures.ended() {
+        let (from, to) = (pictures.clone(), path.clone());
+        let saved = tokio::task::spawn_blocking(move || {
+            let partial = to.with_extension("jpg.part");
+            from.take().is_some_and(|jpeg| std::fs::write(&partial, jpeg).and_then(|()| std::fs::rename(partial, to)).is_ok())
+        });
+        if saved.await.unwrap_or(false) {
+            let _ = app.emit("ps5-preview", &id);
+        }
+        tokio::time::sleep(PICTURE_EVERY).await;
+    }
+}
+
+/// The last picture of this console's game, as an address an image can show.
+#[tauri::command(async)]
+pub fn ps5_preview(app: AppHandle, id: String) -> Option<String> {
+    let jpeg = std::fs::read(picture_path(&app, &id).ok()?).ok()?;
+    Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
+}
+
 #[tauri::command]
 pub async fn ps5_forget(app: AppHandle, id: String) -> Result<(), String> {
+    if let Ok(path) = picture_path(&app, &id) {
+        let _ = std::fs::remove_file(path);
+    }
     let mut store = read_store(&app);
     store.consoles.retain(|c| c.id != id);
     write_store(&app, &store).map_err(|e| e.to_string())
@@ -294,22 +415,28 @@ pub async fn ps5_connect(
     end(&label);
     let app = window.app_handle().clone();
     let mut console = read_store(&app).consoles.into_iter().find(|c| c.id == id).ok_or("Pair this PS5 first")?;
+    let mut away = None;
     if let Some(live) = discover().await.ok().and_then(|found| found.into_iter().find(|f| f.id == id)) {
         console.host = live.host;
+    } else {
+        away = away_request(&app, &console).await;
     }
-    start(window, label, console, on_frame, on_event).await.map_err(|e| e.to_string())
+    start(window, label, console, away, on_frame, on_event).await.map_err(|e| e.to_string())
 }
 
 async fn start(
     window: WebviewWindow,
     label: String,
     console: PairedConsole,
+    away: Option<Value>,
     on_frame: Channel<FrameEvent>,
     on_event: Channel<Value>,
 ) -> Result<()> {
     #[cfg(target_os = "macos")]
     window.run_on_main_thread(crate::controller_buttons::claim)?;
+    let app = window.app_handle().clone();
     let native = NativeVideo::attach(window, on_frame.clone(), true)?;
+    let pictures = native.pictures();
     let mut child = spawn_helper("stream")?;
     let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         bail!("Could not talk to the PS5 helper");
@@ -320,6 +447,7 @@ async fn start(
         "morning": console.morning,
         "codec": "h265",
         "bitrate": BIT_RATE_KBPS,
+        "away": away,
     });
     stdin.write_all(format!("{}\n", request).as_bytes()).await?;
 
@@ -327,6 +455,8 @@ async fn start(
     if let Ok(mut streams) = STREAMS.lock() {
         streams.insert(label.clone(), commands);
     }
+
+    tokio::spawn(keep_picture(app, console.id, pictures));
 
     let shutdown = Arc::new(Notify::new());
     let stream = Box::new(tokio::io::join(stdout, tokio::io::sink()));
@@ -416,7 +546,7 @@ pub fn end(label: &str) {
     }
 }
 
-fn send(label: &str, command: String) {
+pub(crate) fn send(label: &str, command: String) {
     if let Ok(streams) = STREAMS.lock() {
         if let Some(stream) = streams.get(label) {
             let _ = stream.send(command);
@@ -445,6 +575,261 @@ pub fn ps5_mute(window: WebviewWindow, muted: bool) {
 #[tauri::command]
 pub fn ps5_mic(window: WebviewWindow, on: bool) {
     send(window.label(), format!("mic {}", u8::from(on)));
+}
+
+/// Chooses which microphone the PS5 hears, and whether everything but the voice is taken out.
+#[tauri::command]
+pub fn ps5_mic_input(window: WebviewWindow, mac: bool, isolated: bool) {
+    let source = if mac { "mac" } else { "controller" };
+    send(window.label(), format!("mic_input {} {}", source, u8::from(isolated)));
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingQuality {
+    High,
+    Medium,
+    Small,
+}
+
+impl RecordingQuality {
+    fn name(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Small => "small",
+        }
+    }
+}
+
+/// Records the game to an MP4 file, or finishes the recording when there is no path.
+#[tauri::command]
+pub fn ps5_record(window: WebviewWindow, path: Option<String>, quality: RecordingQuality) -> Result<(), String> {
+    let path = path.unwrap_or_default();
+    if path.contains(['\n', '\r']) {
+        return Err("That folder's name cannot be used".into());
+    }
+    send(window.label(), format!("record {} {}", quality.name(), path));
+    Ok(())
+}
+
+/// Keeps the last half minute of the game in memory, ready to be saved.
+#[tauri::command]
+pub fn ps5_keep_clips(window: WebviewWindow, on: bool) {
+    send(window.label(), format!("keep_clips {}", u8::from(on)));
+}
+
+/// Saves the last half minute to an MP4 file.
+#[tauri::command]
+pub fn ps5_clip(window: WebviewWindow, path: String) -> Result<(), String> {
+    if path.contains(['\n', '\r']) {
+        return Err("That folder's name cannot be used".into());
+    }
+    send(window.label(), format!("clip {}", path));
+    Ok(())
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveSite {
+    Youtube,
+    Twitch,
+    Kick,
+    Facebook,
+    Tiktok,
+    Custom,
+}
+
+impl LiveSite {
+    const ALL: [Self; 6] = [Self::Youtube, Self::Twitch, Self::Kick, Self::Facebook, Self::Tiktok, Self::Custom];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Youtube => "youtube",
+            Self::Twitch => "twitch",
+            Self::Kick => "kick",
+            Self::Facebook => "facebook",
+            Self::Tiktok => "tiktok",
+            Self::Custom => "custom",
+        }
+    }
+
+    /// Where the site takes streams. The others give each person an address with their key.
+    fn url(self) -> Option<&'static str> {
+        match self {
+            Self::Youtube => Some("rtmps://a.rtmps.youtube.com:443/live2"),
+            Self::Twitch => Some("rtmps://ingest.global-contribute.live-video.net:443/app"),
+            Self::Kick => Some("rtmps://fa723fc1b171.global-contribute.live-video.net:443/app"),
+            Self::Facebook => Some("rtmps://live-api-s.facebook.com:443/rtmp"),
+            Self::Tiktok | Self::Custom => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+pub enum LiveQuality {
+    #[serde(rename = "1080p")]
+    Full,
+    #[serde(rename = "720p")]
+    Small,
+}
+
+/// Which sites have a stream key in the Keychain.
+#[tauri::command(async)]
+pub fn ps5_live_saved() -> Value {
+    let saved = |site: LiveSite| live_keys::read(site.name()).is_ok_and(|key| key.is_some());
+    LiveSite::ALL.map(|site| (site.name().to_string(), json!(saved(site)))).into_iter().collect::<serde_json::Map<_, _>>().into()
+}
+
+#[derive(Default, Serialize)]
+pub struct Copied {
+    key: bool,
+    server: Option<String>,
+}
+
+/// Takes the key or server address that was just copied on the site. The key goes straight to the
+/// Keychain, and one that is already there does not count, since it may be the one that failed.
+#[tauri::command]
+pub async fn ps5_live_copied(site: LiveSite) -> Result<Copied, String> {
+    let Some(text) = clipboard::read_text().await.map_err(|e| e.to_string())? else {
+        return Ok(Copied::default());
+    };
+    let text = text.trim();
+    if site.url().is_none() {
+        if let Ok(server) = live_keys::clean_server(text) {
+            return Ok(Copied { key: false, server: Some(server.to_string()) });
+        }
+    }
+    let take = || -> Result<bool> {
+        if !live_keys::belongs(site.name(), text) || live_keys::read(site.name())?.as_deref() == Some(text) {
+            return Ok(false);
+        }
+        live_keys::save(site.name(), live_keys::clean(text)?)?;
+        Ok(true)
+    };
+    Ok(Copied { key: take().map_err(|e| e.to_string())?, server: None })
+}
+
+/// Signs in to Twitch in the browser and saves the stream key it gives. False when it was cancelled.
+#[tauri::command]
+pub async fn ps5_live_sign_in(app: AppHandle, client_id: String) -> Result<bool, String> {
+    let (cancel, cancelled) = oneshot::channel();
+    if let Ok(mut waiting) = SIGNING_IN.lock() {
+        *waiting = Some(cancel);
+    }
+    let sign_in = async {
+        let sign_in = SignIn::start(client_id).await?;
+        app.opener().open_url(sign_in.page(), None::<&str>).context("Could not open your browser")?;
+        let key = sign_in.stream_key().await?;
+        live_keys::save(LiveSite::Twitch.name(), live_keys::clean(&key)?)
+    };
+    tokio::select! {
+        done = sign_in => done.map(|()| true).map_err(|e: anyhow::Error| e.to_string()),
+        _ = cancelled => Ok(false),
+    }
+}
+
+#[tauri::command]
+pub fn ps5_live_cancel_sign_in() {
+    if let Ok(mut waiting) = SIGNING_IN.lock() {
+        *waiting = None;
+    }
+}
+
+/// Streams the game to a site. A new key is saved first, and without one the saved key is used.
+#[tauri::command(async)]
+pub fn ps5_live_start(
+    window: WebviewWindow,
+    site: LiveSite,
+    server: Option<String>,
+    key: Option<String>,
+    quality: LiveQuality,
+    mic: bool,
+) -> Result<(), String> {
+    let url = match site.url() {
+        Some(url) => url,
+        None => live_keys::clean_server(server.as_deref().unwrap_or_default()).map_err(|e| e.to_string())?,
+    };
+    let key = live_key(site, key.as_deref()).map_err(|e| e.to_string())?;
+    let request = json!({ "url": url, "key": key, "quality": quality, "mic": mic });
+    send(window.label(), format!("live {}", request));
+    Ok(())
+}
+
+fn live_key(site: LiveSite, pasted: Option<&str>) -> Result<String> {
+    let Some(pasted) = pasted else {
+        return live_keys::read(site.name())?.context("Paste your stream key first");
+    };
+    let key = live_keys::clean(pasted)?;
+    live_keys::save(site.name(), key)?;
+    Ok(key.to_string())
+}
+
+#[tauri::command]
+pub fn ps5_live_stop(window: WebviewWindow) {
+    send(window.label(), "live".into());
+}
+
+/// Lets the people watching hear the microphone.
+#[tauri::command]
+pub fn ps5_live_mic(window: WebviewWindow, on: bool) {
+    send(window.label(), format!("live_mic {}", u8::from(on)));
+}
+
+/// Shows the people watching a card instead of the game.
+#[tauri::command]
+pub fn ps5_live_hide(window: WebviewWindow, hidden: bool) {
+    send(window.label(), format!("live_hide {}", u8::from(hidden)));
+}
+
+/// How strongly the controller shakes, from 0 to 2, and whether its triggers push back.
+#[tauri::command]
+pub fn ps5_feel(window: WebviewWindow, strength: f32, triggers: bool) {
+    send(window.label(), format!("feel {:.2} {}", strength.clamp(0.0, 2.0), u8::from(triggers)));
+}
+
+/// Trades an Xbox controller's View and Share buttons.
+#[tauri::command]
+pub fn ps5_swap_view(window: WebviewWindow, on: bool) {
+    send(window.label(), format!("swap_view {}", u8::from(on)));
+}
+
+/// Plays with this Mac's trackpad: the left half moves and the right half turns the camera.
+#[tauri::command]
+pub fn ps5_trackpad(window: WebviewWindow, on: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        if on {
+            return crate::trackpad::start(&window).map_err(|e| e.to_string());
+        }
+        let label = window.label().to_string();
+        window.run_on_main_thread(move || crate::trackpad::stop(&label)).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, on);
+        Err("The trackpad only works on a Mac".into())
+    }
+}
+
+/// Gives the pointer back when a window with a game loses focus or goes away.
+pub fn leave_trackpad(label: &str) {
+    #[cfg(target_os = "macos")]
+    crate::trackpad::stop(label);
+    #[cfg(not(target_os = "macos"))]
+    let _ = label;
+}
+
+/// Fills in the text box that is open on the PS5.
+#[tauri::command]
+pub fn ps5_type(window: WebviewWindow, text: String) {
+    send(window.label(), format!("text {}", json!(text)));
+}
+
+/// Closes the PS5's text box, keeping what was typed or not.
+#[tauri::command]
+pub fn ps5_type_done(window: WebviewWindow, keep: bool) {
+    send(window.label(), format!("text_done {}", u8::from(keep)));
 }
 
 /// Keeps the controller and keyboard away from the game while their buttons are being changed.
@@ -477,8 +862,25 @@ pub fn ps5_sleep(window: WebviewWindow) {
     send(window.label(), "sleep".into());
 }
 
-/// Only the focused window's console hears the controller.
+/// Shrinks the window to a small one above all others, or brings the full one back.
+#[tauri::command]
+pub fn ps5_mini(window: WebviewWindow, on: bool) -> Result<(), String> {
+    if window.is_fullscreen().unwrap_or(false) {
+        return Err("Leave full screen first".into());
+    }
+    #[cfg(target_os = "macos")]
+    mini::set(&window, on, MIRROR_MIN_SIZE).map_err(|e| e.to_string())?;
+    if !on {
+        focus(window.label(), window.is_focused().unwrap_or(true));
+    }
+    Ok(())
+}
+
+/// Only the focused window's console hears the controller, unless it is the small one, which is for
+/// playing while another app is in front.
 pub fn focus(label: &str, focused: bool) {
+    #[cfg(target_os = "macos")]
+    let focused = focused || mini::is_mini(label);
     send(label, format!("focus {}", u8::from(focused)));
 }
 
@@ -526,5 +928,20 @@ mod tests {
         let consoles = merge(&[paired("A")], vec![found("C", "192.168.1.4"), found("B", "192.168.1.3")]);
         let listed: Vec<_> = consoles.iter().map(|c| (c.id.as_str(), c.state.as_str(), c.paired)).collect();
         assert_eq!(listed, [("A", "offline", true), ("B", "ready", false), ("C", "ready", false)]);
+    }
+
+    #[test]
+    fn only_the_end_of_a_sign_in_is_taken() {
+        assert!(is_sign_in_link("https://remoteplay.dl.playstation.net/remoteplay/redirect?code=v3.AbC&cid=1"));
+        assert!(is_sign_in_link("https://remoteplay.dl.playstation.net/remoteplay/redirect?cid=1&code=v3.AbC"));
+        for other in [
+            "https://remoteplay.dl.playstation.net/remoteplay/redirect?error=denied",
+            "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=",
+            "https://remoteplay.dl.playstation.net/remoteplay/redirected?code=a",
+            "https://example.com/?code=a",
+            "a password",
+        ] {
+            assert!(!is_sign_in_link(other), "{other}");
+        }
     }
 }

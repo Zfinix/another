@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { AppDialog, DialogTitle } from "@/components/ui/dialog";
 import { InputOTP } from "@/components/ui/input-otp";
-import { Icon } from "@/components/Icon";
-import { cleanError } from "@/lib/errors";
+import { DeviceTile } from "@/components/DeviceTile";
+import { BrowserSteps, SignInButtons } from "@/components/Ps5SignIn";
+import { usePs5SignIn } from "@/hooks/usePs5SignIn";
 import type { Console } from "@/lib/ps5";
 
 const CODE_LENGTH = 8;
@@ -24,45 +24,12 @@ const BUSY = <span className="spinner" style={{ borderColor: "rgba(255,255,255,.
 /** Pairs a PS5: sign in once, then type the code it shows. */
 export function Ps5Dialog({ console, signedIn, onClose, onSignedIn, onPaired }: Ps5DialogProps) {
   const [justSignedIn, setJustSignedIn] = useState(false);
-  const [inBrowser, setInBrowser] = useState(false);
-  const [link, setLink] = useState("");
   const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const account = usePs5SignIn(console?.id, () => { setJustSignedIn(true); onSignedIn(); });
+  const { inBrowser, busy, error, attempt } = account;
   const ready = signedIn || justSignedIn;
 
-  useEffect(() => {
-    setInBrowser(false);
-    setLink("");
-    setCode("");
-    setBusy(false);
-    setError(null);
-  }, [console?.id]);
-
-  const attempt = async (work: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await work();
-    } catch (e) {
-      if (`${e}` !== "Cancelled") setError(cleanError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const signIn = () => attempt(async () => {
-    if (inBrowser) await invoke("ps5_finish_sign_in", { link });
-    else await invoke("ps5_sign_in");
-    setJustSignedIn(true);
-    onSignedIn();
-  });
-
-  const useBrowser = () => attempt(async () => {
-    await openUrl(await invoke<string>("ps5_sign_in_url"));
-    setInBrowser(true);
-  });
+  useEffect(() => setCode(""), [console?.id]);
 
   const pair = (pin = code) => attempt(async () => {
     if (!console) return;
@@ -78,7 +45,7 @@ export function Ps5Dialog({ console, signedIn, onClose, onSignedIn, onPaired }: 
   return (
     <AppDialog open={!!console} onOpenChange={(open) => !open && onClose()} className="dialog" label="Pair a PS5" top={120}>
       <header className="flex items-start gap-4">
-        <span className="gi gi--md logo g-blue"><Icon name="gamesOn" /></span>
+        <DeviceTile maker="playstation" size="md" />
         <div className="flex-1 flex flex-col gap-1">
           <DialogTitle className="title">Pair {console?.name ?? "PS5"}</DialogTitle>
           <span className="meta">{ready ? "Type the code from your PS5" : "Sign in with the account you use on this PS5"}</span>
@@ -86,18 +53,10 @@ export function Ps5Dialog({ console, signedIn, onClose, onSignedIn, onPaired }: 
       </header>
 
       {!ready && !inBrowser && (
-        <span className="meta">You sign in on PlayStation's own page. Another only keeps your account ID. You do this once.</span>
+        <span className="meta">You sign in on PlayStation's own page. Your password goes only to Sony. You do this once.</span>
       )}
 
-      {!ready && inBrowser && (
-        <div className="flex flex-col gap-2">
-          <label className="label" htmlFor="ps5-link">Address of the last page</label>
-          <div className="field">
-            <input id="ps5-link" value={link} placeholder="https://remoteplay.dl.playstation.net/…" autoFocus spellCheck={false} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === "Enter" && link.trim() && signIn()} />
-          </div>
-          <span className="meta" style={{ padding: "0 12px" }}>Sign in in your browser. When the page says "redirect", copy its address and paste it here.</span>
-        </div>
-      )}
+      {!ready && inBrowser && <BrowserSteps account={account} />}
 
       {ready && (
         <>
@@ -120,13 +79,12 @@ export function Ps5Dialog({ console, signedIn, onClose, onSignedIn, onPaired }: 
       {error && <span className="meta" role="alert" style={{ color: "var(--rec)" }}>{error}</span>}
 
       <footer className="flex justify-end gap-2">
-        {!ready && !inBrowser && <button type="button" className="button button--secondary" style={{ marginRight: "auto" }} disabled={busy} onClick={useBrowser}>Use my browser</button>}
-        <button type="button" className="button button--secondary" onClick={onClose}>Cancel</button>
         {ready ? (
-          <button type="button" className="button button--primary" disabled={busy || code.length !== CODE_LENGTH} onClick={() => pair()}>{busy ? BUSY : "Pair and play"}</button>
-        ) : (
-          <button type="button" className="button button--primary" disabled={busy || (inBrowser && !link.trim())} onClick={signIn}>{busy ? BUSY : inBrowser ? "Continue" : "Sign in"}</button>
-        )}
+          <>
+            <button type="button" className="button button--secondary" onClick={onClose}>Cancel</button>
+            <button type="button" className="button button--primary" disabled={busy || code.length !== CODE_LENGTH} onClick={() => pair()}>{busy ? BUSY : "Pair and play"}</button>
+          </>
+        ) : <SignInButtons account={account} onCancel={onClose} />}
       </footer>
     </AppDialog>
   );

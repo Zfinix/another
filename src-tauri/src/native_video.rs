@@ -5,10 +5,12 @@
 use crate::paced_video::{self, Presenter};
 use crate::video::{FrameEvent, VideoCodec};
 use anyhow::{anyhow, Result};
-use objc2::rc::Retained;
+use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::AnyObject;
 use objc2::msg_send;
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFBoolean, CGAffineTransform, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace};
+use objc2_core_image::{kCIContextPriorityRequestLow, CIContext, CIImage};
 use objc2_core_media::{
     kCMBlockBufferAssureMemoryNowFlag, CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMTime,
     CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionCreateFromHEVCParameterSets,
@@ -16,11 +18,12 @@ use objc2_core_media::{
 use objc2_core_video::{
     kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
     kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVImageBuffer,
-    CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
+    CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBaseAddressOfPlane,
+    CVPixelBufferGetBytesPerRow, CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferGetHeight,
     CVPixelBufferGetIOSurface, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
     CVPixelBufferUnlockBaseAddress,
 };
-use objc2_foundation::{NSNumber, NSString};
+use objc2_foundation::{NSDictionary, NSNumber, NSString};
 use objc2_quartz_core::{kCAGravityResizeAspect, CALayer, CATransaction};
 use objc2_video_toolbox::{
     kVTDecompressionPropertyKey_RealTime, VTDecodeFrameFlags, VTDecodeInfoFlags,
@@ -42,6 +45,9 @@ const ATTACH_TIMEOUT: Duration = Duration::from_secs(2);
 const PROBE_REGION: usize = 16;
 const PROBE_THRESHOLD: f64 = 25.0;
 const BYTES_PER_PIXEL: usize = 4;
+const PICTURE_WIDTH: f64 = 1280.0;
+const DARK_LUMA: u64 = 22;
+const LUMA_STEP: usize = 40;
 
 pub(crate) struct SendLayer(pub(crate) Retained<CALayer>);
 unsafe impl Send for SendLayer {}
@@ -212,6 +218,10 @@ impl NativeVideo {
         Ok(())
     }
 
+    pub fn pictures(&self) -> Pictures {
+        Pictures(Arc::downgrade(&self.context))
+    }
+
     /// Whether any picture has been decoded and put on screen.
     pub fn has_picture(&self) -> bool {
         match &self.context.presenter {
@@ -307,6 +317,68 @@ pub fn arm_probe(label: &str, x: f64, y: f64) -> Result<Receiver<Instant>> {
         *probe = Some(Probe { x, y, baseline, seen });
     }
     Ok(receiver)
+}
+
+/// Saves small pictures of a game stream from the frames already decoded for the screen.
+pub struct Pictures(Weak<DecodeContext>);
+
+impl Pictures {
+    pub fn ended(&self) -> bool {
+        self.0.strong_count() == 0
+    }
+
+    /// The picture on screen as a JPEG, or None before there is one and while the screen is black.
+    pub fn take(&self) -> Option<Vec<u8>> {
+        let frame = self.0.upgrade()?.presenter.as_ref()?.latest()?;
+        picture(&frame)
+    }
+}
+
+struct PictureMaker(Retained<CIContext>);
+
+// Core Image contexts never change, so any thread can draw with one.
+unsafe impl Send for PictureMaker {}
+unsafe impl Sync for PictureMaker {}
+
+/// Draws after everything else that wants the graphics chip.
+static PICTURE_MAKER: LazyLock<PictureMaker> = LazyLock::new(|| unsafe {
+    let low: &AnyObject = &NSNumber::new_bool(true);
+    PictureMaker(CIContext::contextWithOptions(Some(&NSDictionary::from_slices(&[kCIContextPriorityRequestLow], &[low]))))
+});
+
+fn picture(frame: &CVPixelBuffer) -> Option<Vec<u8>> {
+    autoreleasepool(|_| unsafe {
+        if mean_luma(frame)? < DARK_LUMA {
+            return None;
+        }
+        let scale = PICTURE_WIDTH / CVPixelBufferGetWidth(frame) as f64;
+        let image = CIImage::imageWithCVPixelBuffer(frame)
+            .imageByApplyingTransform_highQualityDownsample(CGAffineTransform { a: scale, b: 0.0, c: 0.0, d: scale, tx: 0.0, ty: 0.0 }, true);
+        let colors = CGColorSpace::with_name(Some(kCGColorSpaceSRGB))?;
+        let jpeg = PICTURE_MAKER.0.JPEGRepresentationOfImage_colorSpace_options(&image, &colors, &NSDictionary::new())?;
+        Some(jpeg.to_vec())
+    })
+}
+
+/// How bright the frame is, from a few of its pixels. Black is 16.
+unsafe fn mean_luma(frame: &CVPixelBuffer) -> Option<u64> {
+    if CVPixelBufferLockBaseAddress(frame, CVPixelBufferLockFlags::ReadOnly) != 0 {
+        return None;
+    }
+    let base = CVPixelBufferGetBaseAddressOfPlane(frame, 0) as *const u8;
+    let stride = CVPixelBufferGetBytesPerRowOfPlane(frame, 0);
+    let mut sum = 0;
+    let mut count = 0;
+    if !base.is_null() {
+        for y in (0..CVPixelBufferGetHeight(frame)).step_by(LUMA_STEP) {
+            for x in (0..CVPixelBufferGetWidth(frame)).step_by(LUMA_STEP) {
+                sum += u64::from(*base.add(y * stride + x));
+                count += 1;
+            }
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(frame, CVPixelBufferLockFlags::ReadOnly);
+    (count > 0).then(|| sum / count)
 }
 
 fn active_context(label: &str) -> Option<Arc<DecodeContext>> {
@@ -668,5 +740,33 @@ impl DecodeContext {
             last_emit: Some(now),
             ..Stats::default()
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_core_video::CVPixelBufferCreate;
+
+    fn frame(luma: u8) -> CFRetained<CVPixelBuffer> {
+        let mut made = ptr::null_mut();
+        unsafe {
+            CVPixelBufferCreate(None, 1920, 1080, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, None, NonNull::from(&mut made));
+            let made = CFRetained::from_raw(NonNull::new(made).unwrap());
+            CVPixelBufferLockBaseAddress(&made, CVPixelBufferLockFlags::empty());
+            for (plane, value, height) in [(0, luma, 1080), (1, 128, 540)] {
+                let base = CVPixelBufferGetBaseAddressOfPlane(&made, plane) as *mut u8;
+                base.write_bytes(value, CVPixelBufferGetBytesPerRowOfPlane(&made, plane) * height);
+            }
+            CVPixelBufferUnlockBaseAddress(&made, CVPixelBufferLockFlags::empty());
+            made
+        }
+    }
+
+    #[test]
+    fn a_picture_is_a_jpeg_and_a_black_screen_is_not_kept() {
+        let jpeg = picture(&frame(150)).unwrap();
+        assert!(jpeg.starts_with(&[0xff, 0xd8]));
+        assert!(picture(&frame(16)).is_none());
     }
 }

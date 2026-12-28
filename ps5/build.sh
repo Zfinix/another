@@ -18,6 +18,10 @@ if [ ! -d "$SRC" ]; then
   git -C "$SRC" submodule update -q --init --depth 1 third-party/curl third-party/gf-complete third-party/jerasure third-party/nanopb
 fi
 
+if ! git -C "$SRC" apply --reverse --check "$PWD/chiaki.patch" 2>/dev/null; then
+  git -C "$SRC" apply "$PWD/chiaki.patch"
+fi
+
 if [ ! -x "$BUILD/venv/bin/python3" ]; then
   python3 -m venv "$BUILD/venv"
   "$BUILD/venv/bin/pip" -q install protobuf setuptools
@@ -46,5 +50,6 @@ xcrun --sdk macosx clang -O2 -fobjc-arc -Wall -mmacosx-version-min=13.0 -o "$BUI
   "$BREW/lib/libopus.a" "$BREW/lib/libjson-c.a" "$BREW/lib/libminiupnpc.a" "$BREW/lib/libevent.a" \
   "$OPENSSL/lib/libssl.a" "$OPENSSL/lib/libcrypto.a" -lz \
   -framework AppKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework CoreServices -framework Foundation \
-  -framework GameController -framework IOKit -framework Security -framework SystemConfiguration -framework CoreFoundation -Wl,-w
+  -framework GameController -framework IOKit -framework Security -framework SystemConfiguration -framework CoreFoundation \
+  -framework CoreHaptics -framework CoreMedia -framework CoreVideo -framework VideoToolbox -Wl,-w
 echo "$BUILD/another-ps5"

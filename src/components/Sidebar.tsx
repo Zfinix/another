@@ -177,7 +177,7 @@ export function Sidebar({
             <div className="label">Consoles</div>
             {shownConsoles.map((c) => (
               <button key={c.id} type="button" className={view?.kind === "console" && view.id === c.id ? "item on" : "item"} onClick={() => onSelect({ kind: "console", id: c.id })}>
-                <span className={c.state === "offline" ? "gi logo g-blue gi--off" : "gi logo g-blue"}><Icon name="gamesOn" /></span>
+                <DeviceTile maker="playstation" off={c.state === "offline"} />
                 <span className="flex-1 min-w-0 truncate text-left">{c.name}</span>
                 <span className="count">{c.paired ? "PS5" : "New"}</span>
               </button>

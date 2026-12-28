@@ -18,9 +18,18 @@ mod phone_notify;
 #[cfg(not(target_os = "macos"))]
 #[path = "phone_notify_stub.rs"]
 mod phone_notify;
+mod keychain;
+mod live_keys;
+#[cfg(target_os = "macos")]
+mod mini;
 mod ps5;
+#[cfg(target_os = "macos")]
+mod touch_sticks;
+#[cfg(target_os = "macos")]
+mod trackpad;
 mod remote;
 mod stream_ws;
+mod twitch;
 mod video;
 
 use remote::RemoteState;
@@ -124,6 +133,7 @@ const MAIN_MIN: (f64, f64) = (720.0, 520.0);
 fn reset_after_page_load(webview: &Webview) {
     let label = webview.label().to_string();
     if label.starts_with(commands::MIRROR_LABEL_PREFIX) {
+        ps5::leave_trackpad(&label);
         ps5::end(&label);
         native_video::detach(&label);
         video::set_record_feed(&label, false);
@@ -240,10 +250,16 @@ pub fn run() {
                         state::apply_audio_focus(&sessions, focus.as_deref());
                     });
                 }
-                WindowEvent::Focused(false) => ps5::focus(&label, false),
+                WindowEvent::Focused(false) => {
+                    ps5::focus(&label, false);
+                    ps5::leave_trackpad(&label);
+                }
                 WindowEvent::Destroyed => {
+                    ps5::leave_trackpad(&label);
                     ps5::end(&label);
                     ps5::unwatch(&label);
+                    #[cfg(target_os = "macos")]
+                    mini::forget(&label);
                     native_video::forget(&label);
                     video::set_record_feed(&label, false);
                     tauri::async_runtime::spawn(async move {
@@ -326,12 +342,32 @@ pub fn run() {
             ps5::ps5_sign_in,
             ps5::ps5_sign_in_url,
             ps5::ps5_finish_sign_in,
+            ps5::ps5_take_sign_in,
             ps5::ps5_pair,
             ps5::ps5_forget,
+            ps5::ps5_preview,
             ps5::ps5_connect,
             ps5::ps5_keys,
             ps5::ps5_mute,
             ps5::ps5_mic,
+            ps5::ps5_mic_input,
+            ps5::ps5_trackpad,
+            ps5::ps5_feel,
+            ps5::ps5_keep_clips,
+            ps5::ps5_clip,
+            ps5::ps5_mini,
+            ps5::ps5_swap_view,
+            ps5::ps5_record,
+            ps5::ps5_live_saved,
+            ps5::ps5_live_copied,
+            ps5::ps5_live_sign_in,
+            ps5::ps5_live_cancel_sign_in,
+            ps5::ps5_live_start,
+            ps5::ps5_live_stop,
+            ps5::ps5_live_mic,
+            ps5::ps5_live_hide,
+            ps5::ps5_type,
+            ps5::ps5_type_done,
             ps5::ps5_pause_input,
             ps5::ps5_can_smooth,
             ps5::ps5_smooth,

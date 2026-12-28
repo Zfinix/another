@@ -114,6 +114,7 @@ export interface DeviceFacts {
 export interface DeviceFact {
   label: string;
   value: string;
+  battery?: { percent: number; charging: boolean };
   icon: IconName;
   tone: string;
 }
@@ -135,8 +136,7 @@ function memorySize(kb: number): string {
 export function describeFacts(facts: DeviceFacts): DeviceFact[] {
   const rows: DeviceFact[] = [];
   if (facts.battery_percent !== null) {
-    const state = facts.battery_full ? " · Full" : facts.charging ? " · Charging" : "";
-    rows.push({ label: "Battery", value: `${facts.battery_percent}%${state}`, icon: facts.charging ? "batteryCharge" : "battery", tone: "g-green" });
+    rows.push({ label: "Battery", value: `${facts.battery_percent}%`, battery: { percent: facts.battery_percent, charging: facts.charging }, icon: "battery", tone: "g-green" });
   }
   if (facts.storage_free_kb !== null && facts.storage_total_kb !== null) {
     rows.push({ label: "Storage", value: `${gigabytes(facts.storage_free_kb)} free of ${gigabytes(facts.storage_total_kb)}`, icon: "storage", tone: "g-orange" });

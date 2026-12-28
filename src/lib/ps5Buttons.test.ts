@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assignKey, canAssign, CONTROLS, DEFAULT_KEYS, heldControls, keyName } from "./ps5Buttons";
+import { assignKey, canAssign, CONTROLS, DEFAULT_KEYS, heldControls, keyName, swapView } from "./ps5Buttons";
 
 test("held keys combine into one mask", () => {
   expect(heldControls(new Set(["ArrowUp", "Enter"]), DEFAULT_KEYS)).toBe((1 << 6) | 1);
@@ -35,4 +35,10 @@ test("Command stays with the window's shortcuts", () => {
 
 test("keys read the way they look on the keyboard", () => {
   expect(["KeyW", "Digit1", "ArrowUp", "Escape", "Numpad4", "F5"].map(keyName)).toEqual(["W", "1", "↑", "Esc", "Num 4", "F5"]);
+});
+
+test("View and Share trade places and the rest stay", () => {
+  expect(swapView(CONTROLS.touchpad.bit | CONTROLS.cross.bit)).toBe(CONTROLS.create.bit | CONTROLS.cross.bit);
+  expect(swapView(CONTROLS.create.bit)).toBe(CONTROLS.touchpad.bit);
+  expect(swapView(CONTROLS.l2.bit)).toBe(CONTROLS.l2.bit);
 });

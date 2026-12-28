@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Controller } from "@/lib/ps5";
 
-type ControllerEvent = { event: "controller"; name: string; battery?: number } | { event: "pressed"; controls: number };
+type ControllerEvent = ({ event: "controller" } & Controller) | { event: "pressed"; controls: number };
 
 let watches = 0;
 
 /** The controller connected to this Mac and what is pressed on it, while `active`. */
 export function useController(active: boolean) {
-  const [controller, setController] = useState<{ name: string; battery?: number } | null>(null);
+  const [controller, setController] = useState<Controller | null>(null);
   const [pressed, setPressed] = useState(0);
 
   useEffect(() => {
@@ -20,8 +21,8 @@ export function useController(active: boolean) {
       if (message.event === "pressed") {
         setPressed(message.controls);
       } else {
-        setController(message.name ? { name: message.name, battery: message.battery } : null);
-        setPressed(0);
+        setController(message.name ? { name: message.name, battery: message.battery, charging: message.charging, kind: message.kind } : null);
+        if (!message.name) setPressed(0);
       }
     };
     invoke("ps5_watch_controller", { watch, onEvent }).catch(() => { });

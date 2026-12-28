@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { downloadDir } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ControllerDialog } from "@/components/ControllerDialog";
+import { DeviceTile } from "@/components/DeviceTile";
+import { GoLiveDialog } from "@/components/GoLiveDialog";
 import { Icon } from "@/components/Icon";
+import { Clock, LivePanel } from "@/components/LivePanel";
+import { Menu, MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { cleanError } from "@/lib/errors";
+import { endMessage, LIVE_DEFAULTS, LIVE_KEY, SITES, type LiveEnd, type LiveOptions, type LivePhase } from "@/lib/live";
 import { saveMirrorBounds, type MirrorIdentity } from "@/lib/mirror";
-import type { Ps5Event } from "@/lib/ps5";
+import { VIBRATION, type Ps5Event } from "@/lib/ps5";
 import { heldControls, PS_BUTTON } from "@/lib/ps5Buttons";
-import { onStored, store } from "@/lib/sync";
+import { announce, onStored, readStoredJson, store } from "@/lib/sync";
 import { useGlass } from "./hooks/useGlass";
+import { usePs5Feel } from "./hooks/usePs5Feel";
 import { usePs5Keys } from "./hooks/usePs5Keys";
 import { useTheme } from "./hooks/useTheme";
 import { useWindowDrag } from "./hooks/useWindowDrag";
 
-type Phase = "connecting" | "waking" | "starting" | "live" | "failed";
+type Phase = "connecting" | "away" | "waking" | "starting" | "live" | "failed";
 
 interface Stats {
   fps: number;
@@ -40,6 +49,7 @@ type FrameMessage =
 
 const PHASE_LABEL: Record<Exclude<Phase, "live" | "failed">, string> = {
   connecting: "Connecting",
+  away: "Reaching your PS5 over the internet",
   waking: "Waking the PS5",
   starting: "Starting the stream",
 };
@@ -49,6 +59,16 @@ const NOTICE_MS = 4000;
 /** Everyday speech peaks far below full volume. */
 const SPEECH_PEAK = 0.25;
 const SMOOTH_KEY = "ps5_smooth";
+const MIC_SOURCE_KEY = "ps5_mic_source";
+const ISOLATION_KEY = "ps5_voice_isolation";
+const QUALITY_KEY = "ps5_recording_quality";
+const STATS_KEY = "ps5_stats";
+const CLIPS_KEY = "ps5_keep_clips";
+const QUALITIES = [
+  { id: "high", label: "High", size: "1080p, 11 GB an hour" },
+  { id: "medium", label: "Medium", size: "1080p, 5.5 GB an hour" },
+  { id: "small", label: "Small", size: "720p, 2.8 GB an hour" },
+];
 
 /** One PS5's window. The picture is a native layer behind the page; the helper plays the sound and reads the controller. */
 export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id: string }) {
@@ -61,12 +81,43 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   const [smooth, setSmooth] = useState(() => localStorage.getItem(SMOOTH_KEY) === "true");
   const [mapping, setMapping] = useState(false);
   const { keys } = usePs5Keys();
-  const [showStats, setShowStats] = useState(true);
+  const { feel } = usePs5Feel();
+  const [showStats, setShowStats] = useState(() => localStorage.getItem(STATS_KEY) !== "0");
   const [muted, setMuted] = useState(false);
   const [mic, setMic] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [micMenu, setMicMenu] = useState(false);
+  const [micFromMac, setMicFromMac] = useState(() => localStorage.getItem(MIC_SOURCE_KEY) === "mac");
+  const [isolation, setIsolation] = useState(() => localStorage.getItem(ISOLATION_KEY));
+  const isolated = isolation ? isolation === "true" : micFromMac;
+  const [qualityMenu, setQualityMenu] = useState(false);
+  const [moreMenu, setMoreMenu] = useState(false);
+  const [live, setLive] = useState<LivePhase>("off");
+  const [liveSince, setLiveSince] = useState(0);
+  const [liveOptions, setLiveOptions] = useState<LiveOptions>(() => readStoredJson(LIVE_KEY, LIVE_DEFAULTS));
+  const [liveSetup, setLiveSetup] = useState(false);
+  const [livePanel, setLivePanel] = useState(false);
+  const [liveSlow, setLiveSlow] = useState(false);
+  const [liveMic, setLiveMic] = useState(false);
+  const [liveHidden, setLiveHidden] = useState(false);
+  const [liveEnd, setLiveEnd] = useState<LiveEnd>("");
+  const [leaving, setLeaving] = useState(false);
+  const streaming = live === "on" || live === "reconnecting";
+  const wasStreaming = useRef(false);
+  const recordsLive = useRef(false);
+  const [trackpad, setTrackpad] = useState(false);
+  const [typing, setTyping] = useState<string | null>(null);
+  const playing = trackpad && phase === "live" && !mapping && !micMenu && !qualityMenu && !liveSetup && !livePanel && !leaving && typing === null;
+  const [recording, setRecording] = useState(false);
+  const [recordingSince, setRecordingSince] = useState(0);
+  const [saved, setSaved] = useState("");
+  const [quality, setQuality] = useState(() => QUALITIES.find(({ id }) => id === localStorage.getItem(QUALITY_KEY))?.id ?? "high");
+  const [keepsClips, setKeepsClips] = useState(() => localStorage.getItem(CLIPS_KEY) !== "0");
   const [notice, setNotice] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
+  const [mini, setMini] = useState(false);
+  const isMini = useRef(false);
+  const bare = fullscreen || mini;
   const [controller, setController] = useState("");
   const [passcode, setPasscode] = useState<{ incorrect: boolean } | null>(null);
   const [pin, setPin] = useState("");
@@ -83,6 +134,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     const latest = (run: () => void) => { if (attempt.current === current) run(); };
     const fail = (why: string) => latest(() => {
       setPhase("failed");
+      setLive("off");
       setReason((known) => known || why);
       setPasscode(null);
     });
@@ -91,6 +143,10 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     setStats(null);
     setPace(null);
     setMic(false);
+    setTyping(null);
+    setRecording(false);
+    setLive("off");
+    setLivePanel(false);
     const onFrame = new Channel<FrameMessage>();
     onFrame.onmessage = (message) => latest(() => {
       if (message.event === "native_size") {
@@ -106,7 +162,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     });
     const onEvent = new Channel<Ps5Event>();
     onEvent.onmessage = (message) => latest(() => {
-      if (message.event === "waking") setPhase("waking");
+      if (message.event === "waking" || message.event === "away") setPhase(message.event);
       else if (message.event === "connected") {
         setPasscode(null);
         setPhase((now) => (now === "live" ? now : "starting"));
@@ -116,6 +172,25 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
         setMicLevel(0);
         setNotice(message.error ?? "");
       } else if (message.event === "mic_level") setMicLevel(message.level);
+      else if (message.event === "recording") {
+        setRecording(message.on);
+        if (message.on) setRecordingSince(Date.now());
+        setSaved(message.path);
+        if (message.path) announce("recordings");
+        setNotice(message.error ?? (!message.path ? "" : recordsLive.current ? "Stream ended and recording saved" : "Recording saved"));
+        if (!message.on) recordsLive.current = false;
+      } else if (message.event === "clip") {
+        setSaved(message.path);
+        if (message.path) announce("recordings");
+        setNotice(message.error ?? "Clip saved");
+      } else if (message.event === "live_mic") {
+        setLiveMic(message.on);
+        if (message.error) setNotice(message.error);
+      } else if (message.event === "live") {
+        if (message.state === "slow" || message.state === "good") setLiveSlow(message.state === "slow");
+        else setLive(message.state);
+        if (message.state === "off") setLiveEnd(message.reason);
+      } else if (message.event === "keyboard") setTyping(message.open ? message.text : null);
       else if (message.event === "login_pin") setPasscode({ incorrect: message.incorrect });
       else if (message.event === "quit") fail(message.reason || "The stream ended");
     });
@@ -145,12 +220,45 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       window.removeEventListener("resize", report);
       root.classList.remove("native-video");
     };
-  }, [size, fullscreen, phase]);
+  }, [size, bare, phase]);
+
+  const connected = phase === "starting" || phase === "live";
+  useEffect(() => {
+    if (!connected) return;
+    invoke("ps5_feel", { strength: VIBRATION[feel.vibration].strength, triggers: feel.triggers }).catch(() => { });
+    invoke("ps5_swap_view", { on: feel.swapView }).catch(() => { });
+  }, [connected, feel]);
+
+  useEffect(() => {
+    if (connected) invoke("ps5_keep_clips", { on: keepsClips }).catch(() => { });
+  }, [connected, keepsClips]);
+
+  const changeMini = useCallback(async (on: boolean) => {
+    if (on === isMini.current) return;
+    isMini.current = on;
+    try {
+      await invoke("ps5_mini", { on });
+      setMini(on);
+    } catch (e) {
+      isMini.current = !on;
+      setNotice(cleanError(e));
+    }
+  }, []);
+
+  const toggleMini = useCallback(() => {
+    if (mini || phase === "live") changeMini(!mini);
+  }, [mini, phase, changeMini]);
+
+  const needsRoom = mapping || liveSetup || livePanel || leaving || passcode !== null;
+  useEffect(() => {
+    if (mini && needsRoom) changeMini(false);
+  }, [mini, needsRoom, changeMini]);
 
   const toggleFullscreen = useCallback(async () => {
     const win = getCurrentWindow();
+    await changeMini(false);
     await win.setFullscreen(!(await win.isFullscreen()));
-  }, []);
+  }, [changeMini]);
 
   const toggleMute = useCallback(() => {
     setMuted((now) => {
@@ -159,13 +267,154 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     });
   }, []);
 
+  const toggleStats = useCallback(() => {
+    store(STATS_KEY, showStats ? "0" : "1");
+    setShowStats(!showStats);
+  }, [showStats]);
+
   const toggleMic = useCallback(() => {
     if (phase === "live") invoke("ps5_mic", { on: !mic }).catch(() => { });
   }, [phase, mic]);
 
+  const toggleRecording = useCallback(async () => {
+    if (phase !== "live") return;
+    try {
+      const dir = localStorage.getItem("save_path") || (await downloadDir()).replace(/\/$/, "");
+      await invoke("ps5_record", { path: recording ? null : `${dir}/recording-${Date.now()}.mp4`, quality });
+    } catch (e) {
+      setNotice(cleanError(e));
+    }
+  }, [phase, recording, quality]);
+
+  const saveClip = useCallback(async () => {
+    if (phase !== "live" || !keepsClips) return;
+    try {
+      const dir = localStorage.getItem("save_path") || (await downloadDir()).replace(/\/$/, "");
+      await invoke("ps5_clip", { path: `${dir}/clip-${Date.now()}.mp4` });
+    } catch (e) {
+      setNotice(cleanError(e));
+    }
+  }, [phase, keepsClips]);
+
+  const changeLive = (options: LiveOptions) => {
+    store(LIVE_KEY, JSON.stringify(options));
+    setLiveOptions(options);
+  };
+
+  const startLive = (key: string | null) => {
+    const { site, servers, quality, mic } = liveOptions;
+    setLiveEnd("");
+    setLive("connecting");
+    invoke("ps5_live_start", { site, server: servers?.[site], key, quality, mic }).catch((e) => {
+      setLive("off");
+      setNotice(cleanError(e));
+    });
+  };
+
+  const endLive = useCallback(() => {
+    setLivePanel(false);
+    invoke("ps5_live_stop").catch(() => { });
+  }, []);
+
+  const hideScreen = (hidden: boolean) => {
+    setLiveHidden(hidden);
+    invoke("ps5_live_hide", { hidden }).catch(() => { });
+  };
+
+  const openLive = useCallback(() => {
+    if (phase !== "live") return;
+    if (streaming) setLivePanel((open) => !open);
+    else {
+      setLiveEnd("");
+      setLiveSetup(true);
+    }
+  }, [phase, streaming]);
+
+  useEffect(() => {
+    if (streaming === wasStreaming.current) return;
+    wasStreaming.current = streaming;
+    if (streaming) {
+      setLiveSince(Date.now());
+      setLiveSetup(false);
+      setLivePanel(true);
+      setLiveSlow(false);
+      setLiveHidden(false);
+      if (liveOptions.record && !recording) {
+        recordsLive.current = true;
+        toggleRecording();
+      }
+    } else {
+      setLivePanel(false);
+      if (recordsLive.current && recording) toggleRecording();
+      else if (!liveEnd && phase === "live") setNotice("Stream ended");
+    }
+  }, [streaming, liveOptions.record, recording, toggleRecording, liveEnd, phase]);
+
+  useEffect(() => {
+    if (!streaming) return;
+    const unlisten = getCurrentWindow().onCloseRequested((e) => {
+      e.preventDefault();
+      setLeaving(true);
+    });
+    return () => { unlisten.then((stop) => stop()); };
+  }, [streaming]);
+
+  const toggleTrackpad = useCallback(() => {
+    if (phase !== "live") return;
+    setTrackpad(!trackpad);
+  }, [phase, trackpad]);
+
+  useEffect(() => {
+    if (!playing) return;
+    const leave = () => setTrackpad(false);
+    invoke("ps5_trackpad", { on: true }).catch((e) => {
+      leave();
+      setNotice(cleanError(e));
+    });
+    window.addEventListener("blur", leave);
+    return () => {
+      window.removeEventListener("blur", leave);
+      invoke("ps5_trackpad", { on: false }).catch(() => { });
+    };
+  }, [playing]);
+
+  const type = (text: string) => {
+    setTyping(text);
+    invoke("ps5_type", { text }).catch(() => { });
+  };
+
+  const finishTyping = (keep: boolean) => {
+    setTyping(null);
+    invoke("ps5_type_done", { keep }).catch(() => { });
+  };
+
+  const toggleClips = () => {
+    store(CLIPS_KEY, keepsClips ? "0" : "1");
+    setKeepsClips(!keepsClips);
+  };
+
+  const chooseQuality = (id: string) => {
+    store(QUALITY_KEY, id);
+    setQuality(id);
+  };
+
+  const chooseMic = (source: "controller" | "mac") => {
+    store(MIC_SOURCE_KEY, source);
+    setMicFromMac(source === "mac");
+  };
+
+  const toggleIsolation = () => {
+    store(ISOLATION_KEY, String(!isolated));
+    setIsolation(String(!isolated));
+  };
+
+  useEffect(() => {
+    if (phase === "live") invoke("ps5_mic_input", { mac: micFromMac, isolated }).catch(() => { });
+  }, [phase, micFromMac, isolated]);
+
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(""), NOTICE_MS);
+    const timer = setTimeout(() => { setNotice(""); setSaved(""); }, NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -189,7 +438,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   }, [canSmooth, smooth]);
 
   useEffect(() => {
-    if (mapping) return;
+    if (mapping || micMenu || qualityMenu || liveSetup || leaving || typing !== null) return;
     const controls = new Set(Object.values(keys));
     const sendHeld = () => { invoke("ps5_keys", { keys: heldControls(held.current, keys) }).catch(() => { }); };
     const release = () => {
@@ -201,15 +450,20 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       m: toggleMute,
       t: toggleMic,
       j: toggleSmooth,
+      p: toggleTrackpad,
+      l: openLive,
+      s: saveClip,
       k: () => setMapping(true),
-      i: () => setShowStats((on) => !on),
+      i: toggleStats,
       d: () => { getCurrentWindow().close(); },
     };
+    const shiftShortcuts: Record<string, () => void> = { r: toggleRecording, m: toggleMini };
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
       const down = e.type === "keydown";
       if (e.metaKey) {
-        const run = down && !e.repeat ? shortcuts[e.key.toLowerCase()] : undefined;
+        const key = e.key.toLowerCase();
+        const run = !down || e.repeat ? undefined : (e.shiftKey && shiftShortcuts[key]) || shortcuts[key];
         if (run) {
           e.preventDefault();
           run();
@@ -232,7 +486,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("blur", release);
     };
-  }, [toggleFullscreen, toggleMute, toggleMic, toggleSmooth, mapping, keys]);
+  }, [toggleFullscreen, toggleMute, toggleStats, toggleMic, toggleSmooth, toggleTrackpad, toggleRecording, toggleMini, saveClip, openLive, mapping, micMenu, qualityMenu, liveSetup, leaving, typing, keys]);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -242,7 +496,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       clearTimeout(timer);
       timer = setTimeout(async () => {
         try {
-          if (await win.isFullscreen()) return;
+          if (isMini.current || await win.isFullscreen()) return;
           const scale = await win.scaleFactor();
           const position = (await win.outerPosition()).toLogical(scale);
           const inner = (await win.innerSize()).toLogical(scale);
@@ -268,31 +522,88 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     invoke("ps5_login_pin", { pin }).then(() => { setPasscode(null); setPin(""); }).catch(() => { });
   };
 
+  const site = SITES[liveOptions.site].called;
+  const liveToast: { title: string; detail?: string; action?: string; primary?: boolean; run?: () => void } | null =
+    phase !== "live" || liveSetup ? null
+      : liveEnd ? { ...endMessage(liveEnd, liveOptions.site), run: () => { setLiveSetup(true); if (liveEnd !== "key") setLiveEnd(""); } }
+      : live === "reconnecting" ? { title: `Reconnecting to ${site}`, detail: "Keep playing. Your game is not affected" }
+      : streaming && liveHidden ? { title: "Viewers see Be right back", action: "Show game", primary: true, run: () => hideScreen(false) }
+      : streaming && liveSlow ? { title: "Your internet slowed down", detail: "Your stream is less sharp for now. Your game is not affected" }
+      : null;
+
   return (
-    <div className="app-window flex-col native" style={fullscreen ? { padding: 0 } : undefined}>
-      {!fullscreen && (
-        <div className="drag relative z-10 flex items-center gap-1 shrink-0" style={{ height: 36 }} data-tauri-drag-region>
+    <div className="app-window flex-col native" style={bare ? { padding: 0 } : undefined}>
+      {!bare && (
+        <div className="drag relative z-10 flex items-center gap-1.5 shrink-0" style={{ height: 36 }} data-tauri-drag-region>
           <div className="flex-1 min-w-0 flex items-center gap-2" style={{ paddingLeft: 96 }} data-tauri-drag-region>
             <span className="truncate" style={{ fontWeight: 500 }} data-tauri-drag-region>{identity.title}</span>
             <span className="meta truncate" data-tauri-drag-region>{controller || "No controller, using the keyboard"}</span>
           </div>
-          <button type="button" className="icon-button" aria-label="PS button" title="PS button (H)" onClick={tapPs}><Icon name="homeOn" /></button>
-          <button type="button" className="icon-button" aria-label="Controller" title="Controller (⌘K)" onClick={() => setMapping(true)}><Icon name="gamesOn" /></button>
-          {canSmooth && <button type="button" className={smooth ? "icon-button on" : "icon-button"} aria-label="Smooth motion" aria-pressed={smooth} title="Smooth motion (⌘J). Adds in-between frames and a little delay" onClick={toggleSmooth}><Icon name="sparkle" /></button>}
-          <button type="button" className="icon-button" aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute (⌘M)" : "Mute (⌘M)"} onClick={toggleMute}><Icon name={muted ? "speakerMute" : "speaker"} /></button>
-          <button type="button" className={mic ? "icon-button on" : "icon-button"} aria-label="Microphone" aria-pressed={mic} disabled={phase !== "live"} title={mic ? "Turn off microphone (⌘T)" : "Turn on microphone (⌘T)"} style={mic ? { boxShadow: `0 0 0 ${(Math.min(1, micLevel / SPEECH_PEAK) * 4).toFixed(1)}px color-mix(in srgb, var(--live) 60%, transparent)`, transition: "box-shadow 100ms linear" } : undefined} onClick={toggleMic}><Icon name={mic ? "mic" : "micOff"} /></button>
-          <button type="button" className={showStats ? "icon-button on" : "icon-button"} aria-label="Stream stats" title="Stream stats (⌘I)" onClick={() => setShowStats((on) => !on)}><Icon name={showStats ? "statsOn" : "stats"} /></button>
-          <button type="button" className="icon-button" aria-label="Full screen" title="Full screen (⌘F)" onClick={toggleFullscreen}><Icon name="desktopOn" /></button>
+          <button type="button" className="icon-button" aria-label={muted ? "Unmute the game" : "Mute the game"} title={muted ? "Unmute the game (⌘M)" : "Mute the game (⌘M)"} style={muted ? { color: "var(--muted)" } : undefined} onClick={toggleMute}><Icon name={muted ? "speakerMute" : "speaker"} /></button>
+          <div className="split" style={mic ? { boxShadow: `0 0 0 ${(Math.min(1, micLevel / SPEECH_PEAK) * 3).toFixed(1)}px color-mix(in srgb, var(--live) 60%, transparent)`, transition: "box-shadow 100ms linear" } : undefined}>
+            <button type="button" className="icon-button" aria-label="Microphone" aria-pressed={mic} disabled={phase !== "live"} title={mic ? "Turn off microphone (⌘T)" : "Turn on microphone (⌘T)"} style={{ color: mic ? "var(--live)" : "var(--muted)" }} onClick={toggleMic}><Icon name={mic ? "mic" : "micOff"} /></button>
+            <Menu.Root open={micMenu} onOpenChange={setMicMenu}>
+              <Menu.Trigger className="icon-button" aria-label="Microphone options" title="Microphone options"><Icon name="chevron" size="sm" style={{ transform: "rotate(90deg)" }} /></Menu.Trigger>
+              <MenuPopup width={240} align="end">
+                <MenuItem icon="gamesOn" label="Controller microphone" trailing={micFromMac ? undefined : <Icon name="check" size="sm" />} onClick={() => chooseMic("controller")} />
+                <MenuItem icon="desktopOn" label="Mac microphone" trailing={micFromMac ? <Icon name="check" size="sm" /> : undefined} onClick={() => chooseMic("mac")} />
+                <MenuSeparator />
+                <MenuItem icon="sparkle" label="Voice isolation" closeOnClick={false} trailing={isolated ? <Icon name="check" size="sm" /> : undefined} onClick={toggleIsolation} />
+              </MenuPopup>
+            </Menu.Root>
+          </div>
+          <div className="split">
+            <button type="button" className="icon-button" aria-label={recording ? "Stop recording" : "Start recording"} aria-pressed={recording} disabled={phase !== "live"} title={recording ? "Stop recording (⇧⌘R)" : "Start recording (⇧⌘R)"} style={recording ? { color: "var(--rec)", paddingRight: 12 } : undefined} onClick={toggleRecording}><Icon name={recording ? "recDot" : "record"} />{recording && <Clock since={recordingSince} />}</button>
+            {!recording && (
+              <Menu.Root open={qualityMenu} onOpenChange={setQualityMenu}>
+                <Menu.Trigger className="icon-button" aria-label="Recording quality" title="Recording quality"><Icon name="chevron" size="sm" style={{ transform: "rotate(90deg)" }} /></Menu.Trigger>
+                <MenuPopup width={280} align="end">
+                  {QUALITIES.map(({ id, label, size }) => (
+                    <MenuItem key={id} label={label} trailing={<><span className="meta">{size}</span><span className="fi flex items-center">{id === quality && <Icon name="check" size="sm" />}</span></>} onClick={() => chooseQuality(id)} />
+                  ))}
+                </MenuPopup>
+              </Menu.Root>
+            )}
+          </div>
+          {keepsClips && <button type="button" className="icon-button" aria-label="Save the last 30 seconds" disabled={phase !== "live"} title="Save the last 30 seconds (⌘S)" onClick={saveClip}><Icon name="history" /></button>}
+          <Menu.Root open={moreMenu} onOpenChange={setMoreMenu}>
+            <Menu.Trigger className={moreMenu ? "icon-button on" : "icon-button"} aria-label="More" title="More"><Icon name="more" /></Menu.Trigger>
+            <MenuPopup width={280} align="end">
+              <MenuItem icon="home" label="PS button" keys="H" disabled={phase !== "live"} onClick={tapPs} />
+              <MenuItem icon="games" label="Controller buttons" keys="⌘K" onClick={() => setMapping(true)} />
+              <MenuSeparator />
+              <MenuItem icon="pin" label="Mini window" keys="⇧⌘M" disabled={phase !== "live"} onClick={toggleMini} />
+              <MenuItem icon="touch" label="Play with the trackpad" keys="⌘P" disabled={phase !== "live"} trailing={trackpad ? <Icon name="check" size="sm" /> : undefined} onClick={toggleTrackpad} />
+              <MenuItem icon="history" label="Keep the last 30 seconds" trailing={keepsClips ? <Icon name="check" size="sm" /> : undefined} onClick={toggleClips} />
+              {canSmooth && <MenuItem icon="sparkle" label="Smooth motion" keys="⌘J" trailing={smooth ? <Icon name="check" size="sm" /> : undefined} onClick={toggleSmooth} />}
+              <MenuItem icon="stats" label="Stream stats" keys="⌘I" trailing={showStats ? <Icon name="check" size="sm" /> : undefined} onClick={toggleStats} />
+            </MenuPopup>
+          </Menu.Root>
+          <button type="button" className="icon-button" aria-label="Full screen" title="Full screen (⌘F)" onClick={toggleFullscreen}><Icon name="fullScreen" /></button>
+          <button type="button" className={streaming ? "button button--primary btn-red" : "button button--primary"} style={{ height: 28, padding: "0 12px", margin: "0 4px" }} disabled={phase !== "live"} aria-expanded={streaming ? livePanel : undefined} title={streaming ? "Your stream (⌘L)" : "Go live on YouTube or Twitch (⌘L)"} onClick={openLive}>{streaming ? <>Live <Clock since={liveSince} /></> : "Go live"}</button>
         </div>
       )}
 
-      <div className="native-video-frame relative flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden" style={{ borderRadius: fullscreen ? 0 : 12 }}>
+      <div className="native-video-frame relative flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden" style={{ borderRadius: bare ? 0 : 12 }}>
         <canvas ref={canvasRef} width={size.width} height={size.height} className="native-video-hole block max-w-full max-h-full object-contain" />
+
+        {mini && (
+          <div className="mini-cover absolute inset-0" data-no-drag onMouseDown={(e) => {
+            if (e.button !== 0 || e.target !== e.currentTarget) return;
+            if (e.detail === 2) changeMini(false);
+            else getCurrentWindow().startDragging().catch(() => { });
+          }}>
+            <div className="mini-bar glass t-dark absolute flex items-center" style={{ top: 8, right: 8, borderRadius: 999, color: "#fcfcfc" }}>
+              <button type="button" className="icon-button" aria-label={muted ? "Unmute the game" : "Mute the game"} title={muted ? "Unmute the game (⌘M)" : "Mute the game (⌘M)"} onClick={toggleMute}><Icon name={muted ? "speakerMute" : "speaker"} /></button>
+              <button type="button" className="icon-button" aria-label="Back to the full window" title="Back to the full window (⇧⌘M)" onClick={() => changeMini(false)}><Icon name="fullScreen" /></button>
+            </div>
+          </div>
+        )}
 
         {phase !== "live" && (
           <div className="t-dark absolute inset-0 flex items-center justify-center p-6" style={{ background: "radial-gradient(120% 70% at 20% 10%, #2b2e35 0%, #17181b 55%, #101012 100%)", color: "var(--foreground)" }}>
             <div className="rise w-full max-w-[400px] flex flex-col gap-4">
-              <span className={phase === "failed" ? "gi logo gi--lg g-blue gi--off" : "gi logo gi--lg g-blue"}><Icon name="gamesOn" /></span>
+              {!mini && <DeviceTile maker="playstation" size="lg" off={phase === "failed"} />}
               <div className="flex flex-col gap-1">
                 <h2 className="h2">{phase === "failed" ? `${identity.title} disconnected` : identity.title}</h2>
                 <span className="meta flex items-center gap-2">
@@ -315,7 +626,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
           </div>
         )}
 
-        {phase === "live" && showStats && stats && (
+        {phase === "live" && showStats && !mini && stats && (
           <div className="glass mono t-dark absolute pointer-events-none" style={{ top: 8, left: 8, padding: "8px 12px", borderRadius: 16, color: "#fcfcfc", lineHeight: "20px", display: "grid", gridTemplateColumns: "auto auto", columnGap: 16 }}>
             <span style={{ color: "#9f9fa9" }}>fps</span><span className="text-right">{pace?.smooth ? `${stats.fps} → ${pace.shown_fps}` : stats.fps}</span>
             <span style={{ color: "#9f9fa9" }}>decode</span><span className="text-right">{stats.decode_ms.toFixed(1)} ms</span>
@@ -329,12 +640,42 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
             )}
           </div>
         )}
-        {notice && phase === "live" && (
+        {streaming && livePanel && (
+          <LivePanel options={liveOptions} connection={live === "reconnecting" ? "reconnecting" : liveSlow ? "connection is slow" : "connection is good"} mic={liveMic} hidden={liveHidden} onMic={(on) => { setLiveMic(on); invoke("ps5_live_mic", { on }).catch(() => { }); }} onHide={hideScreen} onEnd={endLive} />
+        )}
+        {liveToast && typing === null && (
+          <div className="absolute inset-x-0 flex justify-center pointer-events-none px-6" style={{ bottom: 24 }}>
+            <div className="glass toast t-dark rise pointer-events-auto" role="status" style={{ color: "#fcfcfc" }}>
+              <div className="flex flex-col">{liveToast.title}{liveToast.detail && <span className="meta">{liveToast.detail}</span>}</div>
+              {liveToast.action && <button type="button" className={liveToast.primary ? "button button--primary" : "button button--secondary"} onClick={liveToast.run}>{liveToast.action}</button>}
+              {liveEnd && <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setLiveEnd("")}><Icon name="dismiss" /></button>}
+            </div>
+          </div>
+        )}
+        {typing !== null && phase === "live" && (
+          <form className="absolute inset-x-0 flex justify-center" style={{ bottom: 24 }} onSubmit={(e) => { e.preventDefault(); finishTyping(true); }}>
+            <div className="glass t-dark rise flex items-center gap-2" style={{ padding: 8, borderRadius: 16, width: "min(480px, calc(100% - 48px))" }}>
+              <div className="field flex-1"><input aria-label="Type on the PS5" placeholder="Type on the PS5" autoFocus value={typing} onChange={(e) => type(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") finishTyping(false); }} /></div>
+              <button type="submit" className="button button--primary">Done</button>
+            </div>
+          </form>
+        )}
+        {playing && !notice && !liveToast && (
           <div className="absolute inset-x-0 flex justify-center pointer-events-none" style={{ bottom: 24 }}>
-            <div className="glass toast t-dark rise" role="status" style={{ padding: "12px 16px", color: "#fcfcfc" }}>{notice}</div>
+            <div className="glass toast t-dark rise" role="status" style={{ padding: "12px 16px", color: "#fcfcfc" }}>{mini ? "⌘P for your pointer" : "Playing with the trackpad. Press ⌘P to get your pointer back"}</div>
+          </div>
+        )}
+        {notice && !liveToast && typing === null && phase === "live" && (
+          <div className="absolute inset-x-0 flex justify-center pointer-events-none" style={{ bottom: 24 }}>
+            <div className="glass toast t-dark rise" role="status" style={{ padding: "12px 16px", color: "#fcfcfc" }}>
+              {notice}
+              {saved && <button type="button" className="button button--secondary pointer-events-auto" onClick={() => { revealItemInDir(saved).catch(() => { }); }}>Show</button>}
+            </div>
           </div>
         )}
       </div>
+      <GoLiveDialog open={liveSetup} options={liveOptions} connecting={live === "connecting"} badKey={liveEnd === "key"} problem={liveEnd ? endMessage(liveEnd, liveOptions.site) : null} onChange={changeLive} onStart={startLive} onClose={() => { setLiveSetup(false); if (live === "connecting") endLive(); }} />
+      <ConfirmDialog open={leaving && streaming} title="End your stream?" detail={`You are live on ${site}. Closing this window ends it.`} action="End stream" cancel="Keep playing" onConfirm={() => { getCurrentWindow().destroy(); }} onCancel={() => setLeaving(false)} />
       <ControllerDialog open={mapping} onClose={() => setMapping(false)} />
     </div>
   );

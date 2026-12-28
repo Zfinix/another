@@ -25,6 +25,7 @@ import { useWindowDrag } from "./hooks/useWindowDrag";
 import { Sidebar, type DeviceActions } from "./components/Sidebar";
 import { DeviceView } from "./components/DeviceView";
 import { Ps5View } from "./components/Ps5View";
+import { Ps5AwayDialog } from "./components/Ps5AwayDialog";
 import { Ps5Dialog } from "./components/Ps5Dialog";
 import { usePs5 } from "./hooks/usePs5";
 import { openPs5, type Console } from "./lib/ps5";
@@ -103,6 +104,7 @@ function App() {
   const [showCommandBar, setShowCommandBar] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
   const [pairing, setPairing] = useState<Console | null>(null);
+  const [awayOpen, setAwayOpen] = useState(false);
   const ps5 = usePs5();
   const [settings, setSettings] = useState<Settings>(() => readJson("stream_settings", PRESETS.balanced));
   const [activePreset, setActivePreset] = useState(() => localStorage.getItem("active_preset") ?? "best");
@@ -742,7 +744,7 @@ function App() {
       );
     }
     if (selectedConsole) {
-      return <Ps5View console={selectedConsole} onPair={() => setPairing(selectedConsole)} onPlay={() => playPs5(selectedConsole)} onForget={() => forgetPs5(selectedConsole)} />;
+      return <Ps5View console={selectedConsole} away={ps5.away} onAway={() => setAwayOpen(true)} onPair={() => setPairing(selectedConsole)} onPlay={() => playPs5(selectedConsole)} onForget={() => forgetPs5(selectedConsole)} />;
     }
     if (!devicesLoaded) return null;
     return <Centered><EmptyState onConnectByAddress={() => setShowConnect(true)} /></Centered>;
@@ -819,6 +821,11 @@ function App() {
         onClose={() => setPairing(null)}
         onSignedIn={ps5.refresh}
         onPaired={(console) => { setPairing(null); ps5.refresh(); playPs5(console); }}
+      />
+      <Ps5AwayDialog
+        open={awayOpen}
+        onClose={() => setAwayOpen(false)}
+        onSignedIn={() => { setAwayOpen(false); ps5.refresh(); showToast("Play away from home is on", "success", { detail: "Leave your PS5 on or in rest mode" }); }}
       />
       <CommandBar open={showCommandBar} onOpenChange={setShowCommandBar} commands={commands} />
       <ConfirmDialog

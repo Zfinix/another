@@ -3,14 +3,15 @@ import { cn } from "@/lib/utils";
 import { useBrandLogo } from "@/lib/brands";
 import googleLogo from "../assets/google.svg";
 import androidLogo from "../assets/android.svg";
+import playstationLogo from "../assets/playstation.svg";
 
 interface DeviceTileProps {
   maker: string;
-  size?: "sm" | "lg";
+  size?: "sm" | "md" | "lg";
   off?: boolean;
 }
 
-const OFFLINE: Record<string, string> = { google: googleLogo, android: androidLogo };
+const OFFLINE: Record<string, string> = { google: googleLogo, android: androidLogo, playstation: playstationLogo };
 
 export function DeviceTile({ maker, size = "sm", off }: DeviceTileProps) {
   const logo = useBrandLogo(maker);
@@ -21,7 +22,7 @@ export function DeviceTile({ maker, size = "sm", off }: DeviceTileProps) {
   const isAndroid = src === androidLogo || maker === "android";
 
   return (
-    <span className={cn("gi logo", size === "lg" && "gi--lg", off && "gi--off")}>
+    <span className={cn("gi logo", size !== "sm" && `gi--${size}`, off && "gi--off")}>
       <img
         src={src}
         alt=""

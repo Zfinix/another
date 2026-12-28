@@ -4,6 +4,7 @@ import { PhonePreview } from "@/components/PhonePreview";
 import { CellSelect, type SelectOption } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type { IconName } from "@/lib/icons";
+import { Battery } from "@/components/Battery";
 import type { DeviceFact } from "@/lib/devices";
 
 export interface DeviceViewProps {
@@ -67,7 +68,7 @@ export function DeviceView(props: DeviceViewProps) {
               <div className="list">
                 {facts.map((fact) => (
                   <IconCell key={fact.label} icon={fact.icon} tone={fact.tone} label={fact.label}>
-                    <span className="value" style={{ fontVariantNumeric: "tabular-nums" }}>{fact.value}</span>
+                    <span className="value" style={{ fontVariantNumeric: "tabular-nums" }}>{fact.battery ? <Battery {...fact.battery} /> : fact.value}</span>
                   </IconCell>
                 ))}
               </div>

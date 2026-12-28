@@ -1428,7 +1428,7 @@ pub async fn install_cli() -> Result<CliInstall, String> {
 pub const MIRROR_LABEL_PREFIX: &str = "mirror-";
 const MIRROR_DEFAULT_SIZE: (f64, f64) = (420.0, 860.0);
 /// The phone view's minimum plus the window chrome around it in `MirrorScreen`.
-const MIRROR_MIN_SIZE: (f64, f64) = (336.0, 300.0);
+pub const MIRROR_MIN_SIZE: (f64, f64) = (336.0, 300.0);
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS: (f64, f64) = (28.0, 28.0);
 
