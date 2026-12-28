@@ -118,7 +118,7 @@ jobs:
       - name: Download Linux adb
         run: |
           curl -fsSL -o /tmp/platform-tools.zip https://dl.google.com/android/repository/platform-tools-latest-linux.zip
-          unzip -jo /tmp/platform-tools.zip platform-tools/adb -d src-tauri/resources/
+          unzip -jo /tmp/platform-tools.zip platform-tools/adb platform-tools/NOTICE.txt -d src-tauri/resources/
 
       - name: Compute AppImage update information
         run: |
@@ -224,7 +224,7 @@ jobs:
       - name: Download macOS adb
         run: |
           curl -fsSL -o /tmp/platform-tools.zip https://dl.google.com/android/repository/platform-tools-latest-darwin.zip
-          unzip -jo /tmp/platform-tools.zip platform-tools/adb -d src-tauri/resources/
+          unzip -jo /tmp/platform-tools.zip platform-tools/adb platform-tools/NOTICE.txt -d src-tauri/resources/
 
       - name: Build Tauri
         uses: tauri-apps/tauri-action@v0
@@ -278,6 +278,7 @@ jobs:
           Copy-Item "$env:TEMP\platform-tools\platform-tools\adb.exe" "src-tauri\resources\adb.exe"
           Copy-Item "$env:TEMP\platform-tools\platform-tools\AdbWinApi.dll" "src-tauri\resources\AdbWinApi.dll"
           Copy-Item "$env:TEMP\platform-tools\platform-tools\AdbWinUsbApi.dll" "src-tauri\resources\AdbWinUsbApi.dll"
+          Copy-Item "$env:TEMP\platform-tools\platform-tools\NOTICE.txt" "src-tauri\resources\NOTICE.txt"
 
       - name: Build Tauri
         uses: tauri-apps/tauri-action@v0

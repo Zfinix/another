@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { resolveResource } from "@tauri-apps/api/path";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { AppDialog, DialogTitle } from "@/components/ui/dialog";
 import { Icon } from "@/components/Icon";
 import { Switch } from "@/components/ui/switch";
@@ -13,12 +14,28 @@ import type { LatencyResult } from "../hooks/useLatencyProbe";
 import { RESOLUTION_OPTIONS, CODEC_OPTIONS, ENCODER_TUNING_OPTIONS } from "../types";
 import { computer, isMac } from "@/lib/os";
 
-const ISSUES_URL = "https://github.com/Zfinix/another/issues/new";
+const REPO_URL = "https://github.com/Zfinix/another";
+const ISSUES_URL = `${REPO_URL}/issues/new`;
+
+const CREDITS = [
+  { name: "chiaki-ng", license: "AGPL-3.0", url: "https://github.com/chiaki-ng/chiaki-ng" },
+  { name: "scrcpy", license: "Apache-2.0", url: "https://github.com/Genymobile/scrcpy" },
+  { name: "Android Debug Bridge", license: "Apache-2.0", url: "https://developer.android.com/tools/adb" },
+  ...(isMac ? [] : [
+    { name: "FFmpeg", license: "GPL-3.0", url: "https://ffmpeg.org" },
+    { name: "x264", license: "GPL-2.0", url: "https://www.videolan.org/developers/x264.html" },
+    { name: "SDL", license: "Zlib", url: "https://www.libsdl.org" },
+  ]),
+  { name: "Tauri", license: "MIT", url: "https://tauri.app" },
+  { name: "Fluent System Icons", license: "MIT", url: "https://github.com/microsoft/fluentui-system-icons" },
+];
+
+const openLicenses = async () => openPath(await resolveResource("resources/licenses.txt"));
 
 const FPS_OPTIONS = [30, 60, 90, 120].map((v) => ({ value: v, label: `${v} fps` }));
 const MBPS = 1_000_000;
 
-export type SettingsPane = "general" | "stream" | "network" | "audio" | "shortcuts" | "profiles" | "developer" | "help";
+export type SettingsPane = "general" | "stream" | "network" | "audio" | "shortcuts" | "profiles" | "developer" | "help" | "licenses";
 
 const PANES: { id: SettingsPane; name: string; icon: IconName; tone: string }[] = [
   { id: "general", name: "General", icon: "settingsOn", tone: "g-grey" },
@@ -29,6 +46,7 @@ const PANES: { id: SettingsPane; name: string; icon: IconName; tone: string }[] 
   { id: "profiles", name: "Profiles", icon: "paneProfilesOn", tone: "g-orange" },
   { id: "developer", name: "Developer", icon: "paneDeveloperOn", tone: "g-ink" },
   { id: "help", name: "Help", icon: "paneHelpOn", tone: "g-teal" },
+  { id: "licenses", name: "Licences", icon: "paneLicenses", tone: "g-grey" },
 ];
 
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
@@ -279,6 +297,26 @@ export function SettingsDialog(props: SettingsDialogProps) {
               <ValueRow label="What's new in this version" value="Show" accent onClick={props.onWhatsNew} />
               <ValueRow label="Report a problem" value="Open GitHub" accent onClick={() => { openUrl(ISSUES_URL).catch(() => { }); }} />
             </Section>
+          </>
+        )}
+
+        {pane === "licenses" && (
+          <>
+            <Section label="Another">
+              <ValueRow label="The app" value="MIT" accent onClick={() => { openUrl(REPO_URL).catch(() => { }); }} />
+              <ValueRow label="The PS5 helper" value="AGPL-3.0" accent onClick={() => { openUrl(`${REPO_URL}/tree/main/ps5`).catch(() => { }); }} />
+            </Section>
+            <Section label="Built with">
+              {CREDITS.map(({ name, license, url }) => (
+                <ValueRow key={name} label={name} value={license} accent onClick={() => { openUrl(url).catch(() => { }); }} />
+              ))}
+            </Section>
+            <Section label="Full texts">
+              <ValueRow label="Every licence in this app" value="Open" accent onClick={() => { openLicenses().catch(() => { }); }} />
+            </Section>
+            <p className="label" style={{ textWrap: "pretty" }}>
+              Another is not made by or connected with Sony or Google. PlayStation, PS5 and DualSense are trademarks of Sony Interactive Entertainment. Android is a trademark of Google.
+            </p>
           </>
         )}
       </main>
