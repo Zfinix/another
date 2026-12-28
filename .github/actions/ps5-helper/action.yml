@@ -1,6 +1,11 @@
 name: PS5 helper
 description: Builds another-ps5 for the runner and puts it where Tauri bundles sidecar binaries
 
+inputs:
+  target:
+    description: The Rust target, when it is not the runner's own
+    default: ""
+
 runs:
   using: composite
   steps:
@@ -36,7 +41,15 @@ runs:
     - name: Build on macOS
       if: runner.os == 'macOS'
       shell: bash
-      run: sh ps5/build.sh
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        if [ "$TARGET" = x86_64-apple-darwin ]; then
+          ARCH=x86_64 sh ps5/build.sh
+          mv ps5/build/another-ps5-x86_64 ps5/build/another-ps5
+        else
+          sh ps5/build.sh
+        fi
 
     - name: Build on Windows
       if: runner.os == 'Windows'
@@ -45,8 +58,10 @@ runs:
 
     - name: Place it for Tauri
       shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
       run: |
-        TRIPLE=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+        TRIPLE="${TARGET:-$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')}"
         EXE=""
         if [ "$RUNNER_OS" = Windows ]; then EXE=.exe; fi
         mkdir -p src-tauri/binaries
