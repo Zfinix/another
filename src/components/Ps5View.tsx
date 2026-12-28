@@ -26,7 +26,6 @@ export function Ps5View({ console, away, onPair, onPlay, onForget, onAway }: Ps5
   const { controller } = useController(!mapping);
   const online = state !== "offline";
   const reachable = online || (away && paired);
-  const color = state === "ready" ? "var(--live)" : online ? "var(--warn)" : "var(--muted)";
 
   return (
     <div className="rise flex flex-col gap-8">
@@ -34,10 +33,7 @@ export function Ps5View({ console, away, onPair, onPlay, onForget, onAway }: Ps5
         <DeviceTile maker="playstation" size="lg" off={!reachable} />
         <div className="flex-[1_1_240px] min-w-0 flex flex-col gap-1">
           <h1 className="title truncate">{name}</h1>
-          <div className="meta flex items-center gap-2 min-w-0">
-            <span style={{ color }}>{!online && reachable ? "Not on this network" : STATE_LABEL[state]}</span>
-            <span className="mono truncate">PS5 · {host}</span>
-          </div>
+          <span className="meta truncate">{!online && reachable ? "Not on this network" : STATE_LABEL[state]}</span>
         </div>
       </header>
 
@@ -48,6 +44,7 @@ export function Ps5View({ console, away, onPair, onPlay, onForget, onAway }: Ps5
           <section className="flex flex-col gap-2">
             <div className="label">Console</div>
             <div className="list">
+              <div className="row"><span>IP address</span><span className="value" style={{ fontVariantNumeric: "tabular-nums" }}>{host}</span></div>
               <div className="row"><span>Stream</span><span className="value">1080p, 60 fps, {isMac || isWindows ? "H.265" : "H.264"}</span></div>
               {paired && (away
                 ? <div className="row"><span>Play away from home</span><span className="value">On</span></div>

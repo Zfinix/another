@@ -39,7 +39,7 @@ impl Pictures {
     }
 }
 
-pub fn set_frame(_label: &str, _x: f64, _y: f64, _width: f64, _height: f64) {}
+pub fn set_frame(_label: &str, _x: f64, _y: f64, _width: f64, _height: f64, _rounded: bool) {}
 
 pub fn detach(_label: &str) {}
 

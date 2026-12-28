@@ -1,3 +1,4 @@
+import { Check } from "@/components/Check";
 import { Icon } from "@/components/Icon";
 import type { Toast } from "../types";
 
@@ -13,9 +14,9 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
         <div key={t.id} className="glass toast rise pointer-events-auto" style={t.detail ? { alignItems: "flex-start" } : undefined}>
           {t.type === "error" ? (
             <Icon name="error" size="lg" style={{ color: "var(--rec)", marginTop: t.detail ? 2 : 0 }} />
-          ) : (
-            <Icon name="done" size="lg" style={{ color: t.type === "success" ? "var(--live)" : "var(--muted)" }} />
-          )}
+          ) : t.type === "success" ? (
+            <Check size="lg" />
+          ) : null}
           <span className="flex-1 min-w-0 flex flex-col gap-0.5">
             {t.message}
             {t.detail && <span className="meta" style={{ fontWeight: 400 }}>{t.detail}</span>}

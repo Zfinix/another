@@ -224,8 +224,8 @@ pub async fn native_latency_probe(window: WebviewWindow, x: f64, y: f64, state: 
 }
 
 #[tauri::command]
-pub fn set_native_video_frame(window: WebviewWindow, x: f64, y: f64, width: f64, height: f64) {
-    native_video::set_frame(window.label(), x, y, width, height);
+pub fn set_native_video_frame(window: WebviewWindow, x: f64, y: f64, width: f64, height: f64, rounded: Option<bool>) {
+    native_video::set_frame(window.label(), x, y, width, height, rounded.unwrap_or(true));
 }
 
 #[tauri::command]

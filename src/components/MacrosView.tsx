@@ -115,7 +115,7 @@ export function MacrosView({ macros, macrosDir, playingMacro, canRun, onRecord, 
             <header className="flex flex-wrap items-center gap-4">
               <div className="flex-[1_1_240px] min-w-0 flex flex-col gap-1">
                 <h1 className="title truncate">{current.name}</h1>
-                <span className="meta">{steps ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}${canRun ? "" : " · Mirror a phone to run or record"}` : " "}</span>
+                <span className="meta">{steps ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}${canRun ? "" : ". Mirror a phone to run or record"}` : " "}</span>
               </div>
               <div className="flex gap-2">
                 <button type="button" className="button button--secondary" onClick={onRecord} disabled={!canRun} title={canRun ? "Record a new macro" : "Mirror a phone to record"}>

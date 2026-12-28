@@ -134,6 +134,13 @@ function memorySize(kb: number): string {
   return `${size} GB`;
 }
 
+/** What tells this phone apart: its address on Wi-Fi, or its serial number, which wireless debugging names carry too. */
+export function deviceAddress(device: Device): { label: string; value: string } {
+  const paired = /^adb-(.+)-[^-]+\._adb/.exec(device.serial);
+  if (!paired && deviceKind(device) === "wifi") return { label: "Address", value: device.serial };
+  return { label: "Serial number", value: paired?.[1] ?? device.serial };
+}
+
 export function describeFacts(facts: DeviceFacts): DeviceFact[] {
   const rows: DeviceFact[] = [];
   if (facts.battery_percent !== null) {
@@ -146,7 +153,7 @@ export function describeFacts(facts: DeviceFacts): DeviceFact[] {
     rows.push({ label: "Memory", value: memorySize(facts.memory_kb), icon: "memory", tone: "g-violet" });
   }
   if (facts.screen_width !== null && facts.screen_height !== null) {
-    const rate = facts.refresh_hz ? ` · ${facts.refresh_hz} Hz` : "";
+    const rate = facts.refresh_hz ? `, ${facts.refresh_hz} Hz` : "";
     rows.push({ label: "Display", value: `${facts.screen_width} × ${facts.screen_height}${rate}`, icon: "phoneOn", tone: "g-blue" });
   }
   return rows;

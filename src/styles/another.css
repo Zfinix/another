@@ -145,6 +145,7 @@ html.native-video,html.native-video body{background:transparent}
 .mini-bar{opacity:0;transition:opacity .15s ease}
 .mini-cover:hover .mini-bar,.mini-bar:focus-within{opacity:1}
 .native-video-hole{box-shadow:0 0 0 100vmax #0a0a0b}
+.native-video-hole.ps5{box-shadow:0 0 0 100vmax #000}
 @media (max-width:640px){.settings-aside{flex-basis:56px!important;padding:6px 8px 8px!important}.settings-aside .brand span,.settings-aside .field,.settings-aside .item > span:not(.gi){display:none}.settings-aside .brand{padding:0 6px}}
 .hover-reveal{opacity:0;transition:opacity .15s ease}
 .row:hover .hover-reveal,.row:focus-visible .hover-reveal,.term-line:hover .hover-reveal,.term-line:focus-visible .hover-reveal{opacity:1}

@@ -1,4 +1,5 @@
 import { Select as SelectPrimitive } from "@base-ui/react/select";
+import { Check } from "@/components/Check";
 import { Icon } from "@/components/Icon";
 import type { IconName } from "@/lib/icons";
 
@@ -38,7 +39,7 @@ export function CellSelect<T extends string | number>({ label, value, options, o
                 <SelectPrimitive.Item key={String(o.value)} value={o.value} className="item">
                   <SelectPrimitive.ItemText className="flex-1">{o.label}</SelectPrimitive.ItemText>
                   <SelectPrimitive.ItemIndicator>
-                    <Icon name="done" style={{ color: "var(--live)" }} />
+                    <Check />
                   </SelectPrimitive.ItemIndicator>
                 </SelectPrimitive.Item>
               ))}

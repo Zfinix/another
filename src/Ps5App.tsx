@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { Check } from "@/components/Check";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ControllerDialog } from "@/components/ControllerDialog";
 import { DeviceTile } from "@/components/DeviceTile";
@@ -56,6 +57,8 @@ const PHASE_LABEL: Record<Exclude<Phase, "live" | "failed">, string> = {
 };
 const BOUNDS_SAVE_MS = 400;
 const TAP_MS = 120;
+/** Bars thinner than this are trimmed off the window. Wider ones come from a shape the player chose. */
+const MAX_TRIM = 80;
 const NOTICE_MS = 4000;
 /** Everyday speech peaks far below full volume. */
 const SPEECH_PEAK = 0.25;
@@ -70,6 +73,14 @@ const QUALITIES = [
   { id: "medium", label: "Medium", size: "1080p, 5.5 GB an hour" },
   { id: "small", label: "Small", size: "720p, 2.8 GB an hour" },
 ];
+
+/** The space the picture leaves empty beside and above it, in points. */
+function barsAround(canvas: HTMLCanvasElement | null): { x: number; y: number } {
+  const frame = canvas?.parentElement;
+  if (!canvas || !frame) return { x: 0, y: 0 };
+  const picture = canvas.getBoundingClientRect(), room = frame.getBoundingClientRect();
+  return { x: room.width - picture.width, y: room.height - picture.height };
+}
 
 /** One PS5's window. The picture is a native layer behind the page on a Mac and drawn on the canvas elsewhere; the helper plays the sound and reads the controller. */
 export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id: string }) {
@@ -240,7 +251,8 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     root.classList.add("native-video");
     const report = () => {
       const rect = canvasRef.current?.getBoundingClientRect();
-      if (rect) invoke("set_native_video_frame", { x: rect.left, y: rect.top, width: rect.width, height: rect.height }).catch(() => { });
+      const { x, y } = barsAround(canvasRef.current);
+      if (rect) invoke("set_native_video_frame", { x: rect.left, y: rect.top, width: rect.width, height: rect.height, rounded: !bare && x < 1 && y < 1 }).catch(() => { });
     };
     report();
     const observer = new ResizeObserver(report);
@@ -528,6 +540,9 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       timer = setTimeout(async () => {
         try {
           if (isMini.current || await win.isFullscreen()) return;
+          const bars = barsAround(canvasRef.current);
+          const trim = Math.max(bars.x, bars.y);
+          if (trim >= 1 && trim <= MAX_TRIM) await win.setSize(new LogicalSize(window.innerWidth - Math.floor(bars.x), window.innerHeight - Math.floor(bars.y)));
           const scale = await win.scaleFactor();
           const position = (await win.outerPosition()).toLogical(scale);
           const inner = (await win.innerSize()).toLogical(scale);
@@ -535,6 +550,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
         } catch { }
       }, BOUNDS_SAVE_MS);
     };
+    save();
     const moved = win.onMoved(save);
     const resized = win.onResized(save);
     return () => {
@@ -576,12 +592,12 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
             <Menu.Root open={micMenu} onOpenChange={setMicMenu}>
               <Menu.Trigger className="icon-button" aria-label="Microphone options" title="Microphone options"><Icon name="chevron" size="sm" style={{ transform: "rotate(90deg)" }} /></Menu.Trigger>
               <MenuPopup width={240} align="end">
-                <MenuItem icon="gamesOn" label="Controller microphone" trailing={micFromMac ? undefined : <Icon name="check" size="sm" />} onClick={() => chooseMic("controller")} />
-                <MenuItem icon="desktopOn" label={isMac ? "Mac microphone" : "Computer microphone"} trailing={micFromMac ? <Icon name="check" size="sm" /> : undefined} onClick={() => chooseMic("mac")} />
+                <MenuItem icon="gamesOn" label="Controller microphone" trailing={micFromMac ? undefined : <Check />} onClick={() => chooseMic("controller")} />
+                <MenuItem icon="desktopOn" label={isMac ? "Mac microphone" : "Computer microphone"} trailing={micFromMac ? <Check /> : undefined} onClick={() => chooseMic("mac")} />
                 {isMac && (
                   <>
                     <MenuSeparator />
-                    <MenuItem icon="sparkle" label="Voice isolation" closeOnClick={false} trailing={isolated ? <Icon name="check" size="sm" /> : undefined} onClick={toggleIsolation} />
+                    <MenuItem icon="sparkle" label="Voice isolation" closeOnClick={false} trailing={isolated ? <Check /> : undefined} onClick={toggleIsolation} />
                   </>
                 )}
               </MenuPopup>
@@ -594,7 +610,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
                 <Menu.Trigger className="icon-button" aria-label="Recording quality" title="Recording quality"><Icon name="chevron" size="sm" style={{ transform: "rotate(90deg)" }} /></Menu.Trigger>
                 <MenuPopup width={280} align="end">
                   {QUALITIES.map(({ id, label, size }) => (
-                    <MenuItem key={id} label={label} trailing={<><span className="meta">{size}</span><span className="fi flex items-center">{id === quality && <Icon name="check" size="sm" />}</span></>} onClick={() => chooseQuality(id)} />
+                    <MenuItem key={id} label={label} trailing={<><span className="meta">{size}</span><span className="fi flex items-center">{id === quality && <Check />}</span></>} onClick={() => chooseQuality(id)} />
                   ))}
                 </MenuPopup>
               </Menu.Root>
@@ -608,10 +624,10 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
               <MenuItem icon="games" label="Controller buttons" keys={shortcut("K")} onClick={() => setMapping(true)} />
               <MenuSeparator />
               <MenuItem icon="pin" label="Mini window" keys={shortcut("M", true)} disabled={phase !== "live"} onClick={toggleMini} />
-              {isMac && <MenuItem icon="touch" label="Play with the trackpad" keys={shortcut("P")} disabled={phase !== "live"} trailing={trackpad ? <Icon name="check" size="sm" /> : undefined} onClick={toggleTrackpad} />}
-              <MenuItem icon="history" label="Keep the last 30 seconds" trailing={keepsClips ? <Icon name="check" size="sm" /> : undefined} onClick={toggleClips} />
-              {canSmooth && <MenuItem icon="sparkle" label="Smooth motion" keys={shortcut("J")} trailing={smooth ? <Icon name="check" size="sm" /> : undefined} onClick={toggleSmooth} />}
-              <MenuItem icon="stats" label="Stream stats" keys={shortcut("I")} trailing={showStats ? <Icon name="check" size="sm" /> : undefined} onClick={toggleStats} />
+              {isMac && <MenuItem icon="touch" label="Play with the trackpad" keys={shortcut("P")} disabled={phase !== "live"} trailing={trackpad ? <Check /> : undefined} onClick={toggleTrackpad} />}
+              <MenuItem icon="history" label="Keep the last 30 seconds" trailing={keepsClips ? <Check /> : undefined} onClick={toggleClips} />
+              {canSmooth && <MenuItem icon="sparkle" label="Smooth motion" keys={shortcut("J")} trailing={smooth ? <Check /> : undefined} onClick={toggleSmooth} />}
+              <MenuItem icon="stats" label="Stream stats" keys={shortcut("I")} trailing={showStats ? <Check /> : undefined} onClick={toggleStats} />
             </MenuPopup>
           </Menu.Root>
           <button type="button" className="icon-button" aria-label="Full screen" title={`Full screen (${shortcut("F")})`} onClick={toggleFullscreen}><Icon name="fullScreen" /></button>
@@ -619,8 +635,8 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
         </div>
       )}
 
-      <div className={`${isMac ? "native-video-frame " : ""}relative flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden`} style={{ borderRadius: bare ? 0 : 12, background: isMac ? undefined : "#0a0a0b" }}>
-        <canvas ref={canvasRef} width={size.width} height={size.height} className={`${isMac ? "native-video-hole " : ""}block max-w-full max-h-full object-contain`} />
+      <div className={`${isMac ? "native-video-frame " : ""}relative flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden`} style={{ borderRadius: bare ? 0 : 12, containerType: "size", background: isMac ? undefined : "#000" }}>
+        <canvas ref={canvasRef} width={size.width} height={size.height} className={`${isMac ? "native-video-hole ps5 " : ""}block shrink-0`} style={{ width: `min(100cqw, calc(100cqh * ${size.width / size.height}))`, aspectRatio: `${size.width} / ${size.height}` }} />
 
         {mini && (
           <div className="mini-cover absolute inset-0" data-no-drag onMouseDown={(e) => {

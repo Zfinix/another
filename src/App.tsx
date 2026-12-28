@@ -9,7 +9,7 @@ import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { Settings, Device, DevSettings, Profile, LinkCommand, RemoteCommand, View, TailnetPeer } from "./types";
 import { PRESETS, bestSettings, DEFAULT_DEV_SETTINGS, setDeviceNickname } from "./types";
 import { isNetworkSerial } from "@/lib/utils";
-import { describeFacts, deviceKind, deviceMaker, deviceName, getDeviceInfo, hasDeviceInfo, peerMaker, prettyModel, resolutionLabel, setDeviceInfo, KIND_ICON, KIND_PATH, type DeviceInfo } from "@/lib/devices";
+import { describeFacts, deviceAddress, deviceKind, deviceMaker, deviceName, getDeviceInfo, hasDeviceInfo, peerMaker, resolutionLabel, setDeviceInfo, KIND_ICON, KIND_PATH, type DeviceInfo } from "@/lib/devices";
 import { useTheme } from "./hooks/useTheme";
 import { useToasts } from "./hooks/useToasts";
 import { useDevices } from "./hooks/useDevices";
@@ -622,8 +622,8 @@ function App() {
 
   const streamSummary = (network: boolean, refreshHz?: number | null) => {
     const shown = activePreset === "best" ? bestSettings(network) : settings;
-    const fps = activePreset === "best" ? (refreshHz ? `${refreshHz} fps` : "Full frame rate") : `${shown.max_fps} fps`;
-    return [resolutionLabel(shown.max_size), fps, shown.adaptive || (network && settings.adaptive_network !== false) ? "Adaptive" : null].filter(Boolean).join(" · ");
+    const fps = activePreset === "best" ? (refreshHz ? `${refreshHz} fps` : "full frame rate") : `${shown.max_fps} fps`;
+    return [resolutionLabel(shown.max_size), fps, shown.adaptive || (network && settings.adaptive_network !== false) ? "adaptive" : null].filter(Boolean).join(", ");
   };
 
   const profileOptions = [
@@ -701,11 +701,10 @@ function App() {
           title={name}
           brand={brand}
           online
-          status={mirrorState ? (mirrorState.streamReady ? "Mirroring" : "Starting") : "Ready"}
-          detail={`${version ? `Android ${version}` : prettyModel(selectedDevice.model)} · ${selectedDevice.serial}`}
+          status={mirrorState ? (mirrorState.streamReady ? "Mirroring" : "Starting") : "Connected"}
           preview={previews.preview(selectedDevice.serial)}
-          facts={deviceFacts ? describeFacts(deviceFacts) : undefined}
-          connection={{ icon: KIND_ICON[kind], value: pathLabel(selectedDevice), healthy: true }}
+          facts={[...(version ? [{ label: "Android", value: version, icon: "phoneOn", tone: "g-teal" } as const] : []), ...(deviceFacts ? describeFacts(deviceFacts) : [])]}
+          connection={{ icon: KIND_ICON[kind], value: pathLabel(selectedDevice), address: deviceAddress(selectedDevice) }}
           latency={latency ? `${latency} ms` : "Not measured"}
           stream={streamSummary(kind === "wifi", deviceFacts?.refresh_hz)}
           profile={profileControl}
@@ -725,9 +724,8 @@ function App() {
           brand={peerMaker(selectedPeer.name)}
           online={selectedPeer.online}
           status={selectedPeer.online ? "Online" : "Offline"}
-          detail={`Tailnet · ${selectedPeer.address}`}
           preview={previews.preview(selectedPeer.address)}
-          connection={{ icon: KIND_ICON.tailnet, value: peerPath(selectedPeer), healthy: selectedPeer.online && selectedPeer.direct }}
+          connection={{ icon: KIND_ICON.tailnet, value: peerPath(selectedPeer), address: { label: "Address", value: selectedPeer.address } }}
           latency={latency ? `${latency} ms` : "Not measured"}
           stream={streamSummary(true)}
           profile={profileControl}

@@ -86,7 +86,7 @@ function fetchIcons(serial: string, packages: string[]): Promise<Record<string, 
 
 async function notifyMac(serial: string, n: PhoneNotification, deviceName: string, cached?: string) {
   const icon = cached?.split(",")[1] ?? (await fetchIcons(serial, [n.package]))[n.package] ?? null;
-  await invoke("notify_phone", { title: n.title, subtitle: `${appName(n.package)} · ${deviceName}`, body: n.text, package: n.package, icon }).catch(() => { });
+  await invoke("notify_phone", { title: n.title, subtitle: `${appName(n.package)} on ${deviceName}`, body: n.text, package: n.package, icon }).catch(() => { });
 }
 
 function contentOf(n: PhoneNotification) {

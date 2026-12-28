@@ -13,10 +13,9 @@ export interface DeviceViewProps {
   brand: string;
   online: boolean;
   status: string;
-  detail: string;
   preview: string | null;
   facts?: DeviceFact[];
-  connection: { icon: IconName; value: string; healthy: boolean };
+  connection: { icon: IconName; value: string; address: { label: string; value: string } };
   latency: string;
   stream: string;
   profile: { value: string; options: SelectOption<string>[]; onChange: (value: string) => void };
@@ -42,8 +41,7 @@ function IconCell({ icon, tone, label, children }: { icon: IconName; tone: strin
 }
 
 export function DeviceView(props: DeviceViewProps) {
-  const { title, brand, online, status, detail, preview, facts, connection, latency, stream, profile, audio, awake, secondary, onMirror, mirrorBusy, mirrorLabel } = props;
-  const statusColor = online ? "var(--live)" : "var(--muted)";
+  const { title, brand, online, status, preview, facts, connection, latency, stream, profile, audio, awake, secondary, onMirror, mirrorBusy, mirrorLabel } = props;
 
   return (
     <div className="rise flex flex-col gap-8">
@@ -51,11 +49,7 @@ export function DeviceView(props: DeviceViewProps) {
         <DeviceTile maker={brand} size="lg" off={!online} />
         <div className="flex-[1_1_240px] min-w-0 flex flex-col gap-1">
           <h1 className="title truncate">{title}</h1>
-          <div className="meta flex items-center gap-2 min-w-0">
-            <span className="dot" style={{ background: statusColor }} />
-            <span style={{ color: statusColor }}>{status}</span>
-            <span className="mono truncate">{detail}</span>
-          </div>
+          <span className="meta truncate">{status}</span>
         </div>
       </header>
 
@@ -79,7 +73,10 @@ export function DeviceView(props: DeviceViewProps) {
             <div className="label">Connection</div>
             <div className="list">
               <IconCell icon={connection.icon} tone="g-blue" label="Type">
-                <span className="value"><span className="dot" style={{ background: connection.healthy ? "var(--live)" : "var(--warn)" }} />{connection.value}</span>
+                <span className="value">{connection.value}</span>
+              </IconCell>
+              <IconCell icon="link" tone="g-teal" label={connection.address.label}>
+                <span className="value" style={{ fontVariantNumeric: "tabular-nums", minWidth: 0, maxWidth: "65%" }}><span className="truncate">{connection.address.value}</span></span>
               </IconCell>
               <IconCell icon="timer" tone="g-green" label="Capture to screen">
                 <span className="value" style={{ fontVariantNumeric: "tabular-nums" }}>{latency}</span>

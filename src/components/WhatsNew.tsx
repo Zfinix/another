@@ -59,7 +59,7 @@ export function WhatsNew({ start, onClose, onAction }: WhatsNewProps) {
         <button type="button" className="news-close" aria-label="Close" onClick={onClose}><Icon name="dismiss" size="sm" /></button>
       </div>
       <div className="news-body">
-        <div className="meta">What's new · {at + 1} of {NEWS.length}</div>
+        <div className="meta">What's new</div>
         <div className="news-title">{item.title}</div>
         <div className="news-text">{item.body}</div>
         <button type="button" className="button button--primary news-action" onClick={act}>{label}</button>

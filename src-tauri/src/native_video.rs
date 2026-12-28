@@ -63,8 +63,8 @@ const VIDEO_CORNER_RADIUS: f64 = 12.0;
 
 /// Each mirror window has its own layer, frame and decoder, keyed by the window label.
 static PLACEMENTS: LazyLock<Mutex<HashMap<String, Placement>>> = LazyLock::new(Default::default);
-/// x, y, width and height of the video in the window, in points.
-type FrameRect = (f64, f64, f64, f64);
+/// x, y, width and height of the video in the window, in points, and whether its corners are rounded.
+type FrameRect = (f64, f64, f64, f64, bool);
 static FRAMES: LazyLock<Mutex<HashMap<String, FrameRect>>> = LazyLock::new(Default::default);
 static ACTIVE: LazyLock<Mutex<HashMap<String, Weak<DecodeContext>>>> = LazyLock::new(Default::default);
 
@@ -437,9 +437,9 @@ fn mean_difference(a: &[u8], b: &[u8]) -> f64 {
     total as f64 / (a.len() / BYTES_PER_PIXEL).max(1) as f64 / 3.0
 }
 
-pub fn set_frame(label: &str, x: f64, y: f64, width: f64, height: f64) {
+pub fn set_frame(label: &str, x: f64, y: f64, width: f64, height: f64, rounded: bool) {
     if let Ok(mut frames) = FRAMES.lock() {
-        frames.insert(label.to_string(), (x, y, width, height));
+        frames.insert(label.to_string(), (x, y, width, height, rounded));
     }
     reposition(label);
 }
@@ -470,11 +470,12 @@ fn reposition(label: &str) {
         };
         let bounds: CGRect = msg_send![view, bounds];
         let flipped: bool = msg_send![view, isFlipped];
-        let (x, top, width, height) = frame;
+        let (x, top, width, height, rounded) = frame;
         let y = if flipped { top } else { bounds.size.height - top - height };
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         layer.0.setFrame(CGRect::new(CGPoint::new(x, y), CGSize::new(width, height)));
+        layer.0.setCornerRadius(if rounded { VIDEO_CORNER_RADIUS } else { 0.0 });
         CATransaction::commit();
     });
 }

@@ -1,3 +1,4 @@
+import { Check } from "@/components/Check";
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { DeviceTile } from "@/components/DeviceTile";
@@ -75,7 +76,7 @@ export function StartingState({ name, brand, path, steps }: { name: string; bran
         {steps.map((s) => (
           <div key={s.label} className="row" style={s.state === "pending" ? { color: "var(--muted)" } : undefined}>
             <span>{s.label}</span>
-            {s.state === "done" && <Icon name="done" style={{ color: "var(--live)" }} label="Done" />}
+            {s.state === "done" && <Check label="Done" />}
             {s.state === "active" && <span className="spinner" role="img" aria-label="In progress" />}
             {s.state === "pending" && <span className="step-pending" role="img" aria-label="Not started" />}
           </div>

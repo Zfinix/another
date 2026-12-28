@@ -252,7 +252,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               {props.latencyProbe ? (
                 <ValueRow
                   label="Touch to screen latency"
-                  value={props.latencyProbe.running ? "Measuring" : props.latencyProbe.result ? `${props.latencyProbe.result.medianMs.toFixed(0)} ms · Measure again` : props.latencyProbe.error ? "Failed · Try again" : "Measure"}
+                  value={props.latencyProbe.running ? "Measuring" : props.latencyProbe.result ? `${props.latencyProbe.result.medianMs.toFixed(0)} ms` : props.latencyProbe.error ? "Try again" : "Measure"}
                   accent
                   onClick={props.latencyProbe.running ? undefined : props.latencyProbe.run}
                 />

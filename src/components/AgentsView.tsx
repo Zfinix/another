@@ -1,3 +1,4 @@
+import { Check } from "@/components/Check";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Icon } from "@/components/Icon";
@@ -206,7 +207,7 @@ export function AgentsView({ showToast }: { showToast: ShowToast }) {
                 style={{ height: 28, padding: "0 10px", fontSize: 13, color: "var(--muted)", flexShrink: 0 }}
                 onClick={() => { copy(snippet); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
               >
-                <Icon name={copied ? "done" : "copy"} size="sm" />{copied ? "Copied" : "Copy"}
+                {copied ? <Check size="sm" /> : <Icon name="copy" size="sm" />}{copied ? "Copied" : "Copy"}
               </button>
             </div>
             <CodeBlock code={snippet} lang={group.lang} />
@@ -232,7 +233,7 @@ export function AgentsView({ showToast }: { showToast: ShowToast }) {
           <div className="flex items-center justify-between gap-3">
             <span className="meta">{cliPath ? <>Installed as <span className="mono">another</span> in {cliPath.replace(/\/another$/, "")}</> : <>Add the <span className="mono">another</span> command to your Terminal</>}</span>
             {cliPath ? (
-              <span className="value" style={{ fontSize: 13 }}><Icon name="done" style={{ color: "var(--live)" }} />Installed</span>
+              <span className="value" style={{ fontSize: 13 }}><Check />Installed</span>
             ) : (
               <button type="button" className="button button--primary" style={{ height: 28, padding: "0 12px", fontSize: 13 }} onClick={installCli} disabled={installing}>
                 {installing ? <span className="spinner" style={{ borderColor: "rgba(255,255,255,.3)", borderTopColor: "#fff" }} /> : "Install"}
