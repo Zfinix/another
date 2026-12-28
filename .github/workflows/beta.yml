@@ -3,6 +3,7 @@ name: Beta
 on:
   workflow_dispatch:
   push:
+    branches: [feat/ps5-remote-play]
     tags:
       - "[0-9]+.[0-9]+.[0-9]+-beta*"
 
@@ -37,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check the version matches the tag
-        if: github.event_name == 'push'
+        if: github.ref_type == 'tag'
         shell: bash
         run: test "$(jq -r .version "$CONFIG" | tr -d '\r')" = "$GITHUB_REF_NAME"
 
@@ -63,7 +64,11 @@ jobs:
             Windows) SYSTEM=windows FILES=(adb.exe AdbWinApi.dll AdbWinUsbApi.dll) ;;
           esac
           curl -fsSL --retry 3 -o platform-tools.zip "https://dl.google.com/android/repository/platform-tools-latest-$SYSTEM.zip"
-          unzip -jo platform-tools.zip "${FILES[@]/#/platform-tools/}" -d src-tauri/resources/
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z e -y platform-tools.zip "${FILES[@]/#/platform-tools/}" -osrc-tauri/resources
+          else
+            unzip -jo platform-tools.zip "${FILES[@]/#/platform-tools/}" -d src-tauri/resources
+          fi
           rm platform-tools.zip
 
       - name: Build the PS5 helper
@@ -156,7 +161,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    if: github.event_name == 'push'
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     permissions:
