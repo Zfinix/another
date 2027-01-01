@@ -40,11 +40,37 @@ mod video;
 use remote::RemoteState;
 use serde_json::{json, Value};
 use state::AppState;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::menu::{MenuBuilder, SubmenuBuilder};
 use tauri::webview::{PageLoadEvent, Webview};
-use tauri::{AppHandle, Emitter, EventTarget, LogicalSize, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, EventTarget, LogicalSize, Manager, RunEvent, WebviewWindow, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
+
+/// Set while Quit waits for the mirror windows to close.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Quits once every mirror window has closed, so each one can save its recording or ask about its live stream first.
+fn quit(app: &AppHandle) {
+    let mirrors: Vec<_> = mirror_windows(app).collect();
+    if mirrors.is_empty() {
+        app.exit(0);
+        return;
+    }
+    QUITTING.store(true, Ordering::Relaxed);
+    for window in mirrors {
+        let _ = window.close();
+    }
+}
+
+fn mirror_windows(app: &AppHandle) -> impl Iterator<Item = WebviewWindow> {
+    app.webview_windows().into_values().filter(|window| window.label().starts_with(commands::MIRROR_LABEL_PREFIX))
+}
+
+#[tauri::command]
+fn cancel_quit() {
+    QUITTING.store(false, Ordering::Relaxed);
+}
 
 /// `--profile <file>` applies a saved profile at launch and `--connect <serial>` connects to a device.
 /// Both go out as one command, so the connect uses the profile's settings.
@@ -226,15 +252,43 @@ pub fn run() {
                 .text("settings", "Settings")
                 .build()?;
 
-            let menu = MenuBuilder::new(app)
-                .items(&[&device_menu, &view_menu])
-                .build()?;
+            let menu = MenuBuilder::new(app);
+            #[cfg(target_os = "macos")]
+            let menu = {
+                let quit = tauri::menu::MenuItemBuilder::with_id("quit", "Quit Another").accelerator("Cmd+Q").build(app)?;
+                let app_menu = SubmenuBuilder::new(app, "Another")
+                    .about_with_text("About Another", None)
+                    .separator()
+                    .services()
+                    .separator()
+                    .hide_with_text("Hide Another")
+                    .hide_others()
+                    .show_all()
+                    .separator()
+                    .item(&quit)
+                    .build()?;
+                let edit_menu = SubmenuBuilder::new(app, "Edit")
+                    .undo()
+                    .redo()
+                    .separator()
+                    .cut()
+                    .copy()
+                    .paste()
+                    .select_all()
+                    .build()?;
+                menu.items(&[&app_menu, &edit_menu])
+            };
+            let menu = menu.items(&[&device_menu, &view_menu]).build()?;
 
             app.set_menu(menu)?;
 
             Ok(())
         })
         .on_menu_event(|app, event| {
+            if event.id() == "quit" {
+                quit(app);
+                return;
+            }
             // Only the focused window acts, so Home reaches one phone rather than every mirror.
             let label = app
                 .webview_windows()
@@ -271,10 +325,14 @@ pub fn run() {
                     mini::forget(&label);
                     native_video::forget(&label);
                     video::set_record_feed(&label, false);
+                    let quitting = QUITTING.load(Ordering::Relaxed) && mirror_windows(&app).all(|window| window.label() == label);
                     tauri::async_runtime::spawn(async move {
                         let state = app.state::<AppState>();
                         commands::end_session(&state, &label).await;
                         let _ = app.emit("mirror-closed", label);
+                        if quitting {
+                            app.exit(0);
+                        }
                     });
                 }
                 _ => {}
@@ -387,11 +445,12 @@ pub fn run() {
             ps5::ps5_login_pin,
             ps5::ps5_sleep,
             ps5::ps5_disconnect,
+            cancel_quit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            if let RunEvent::ExitRequested { .. } = &event {
+            if let RunEvent::Exit = &event {
                 let state = app.state::<AppState>();
                 let sessions = state.sessions.clone();
                 let mcp = state.mcp.clone();
