@@ -383,7 +383,7 @@ static bool rtmp_dial(Rtmp *rtmp, NSString *host, NSString *port)
 		int fd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
 		if(fd < 0)
 			continue;
-		int on = 1, timeout = RTMP_TIMEOUT_S, held = 128 << 10;
+		int on = 1, timeout = RTMP_TIMEOUT_S, held = 256 << 10;
 		struct timeval limit = { .tv_sec = RTMP_TIMEOUT_S };
 		setsockopt(fd, IPPROTO_TCP, TCP_CONNECTIONTIMEOUT, &timeout, sizeof(timeout));
 		setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));

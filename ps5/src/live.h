@@ -14,13 +14,26 @@
 
 #define LIVE_KEY_FRAME_S 2
 #define LIVE_SOUND_BITRATE 160000
-#define LIVE_LEAST_BITRATE 1000000
-/// Unsent seconds that mean the internet is too slow, and that everything waiting must go.
+#define LIVE_LEAST_BITRATE 300000
+/// Encoders cannot make a full picture this small, so below these only every second, fourth or sixth is sent.
+#define LIVE_HALF_BITRATE 1500000
+#define LIVE_FOURTH_BITRATE 700000
+#define LIVE_SIXTH_BITRATE 450000
+/// The part of what the internet carries that the stream may use.
+#define LIVE_SHARE 0.75
+/// Waiting pictures that would take longer than this to send are dropped.
+#define LIVE_MOST_WAIT_S 2.0
+/// Unsent seconds that mean the internet is too slow, that waiting pictures must go, and that everything must.
 #define LIVE_SLOW_S 1.0
 #define LIVE_STUCK_S 4.0
+#define LIVE_LOST_S 8.0
 #define LIVE_CALM_S 0.25
 #define LIVE_LOWER_EVERY_S 3.0
-#define LIVE_RAISE_AFTER_S 15.0
+#define LIVE_RAISE_BY 1.5
+/// Calm seconds before more is tried. Each time that was too much, the wait doubles.
+#define LIVE_RAISE_AFTER_S 5.0
+#define LIVE_RAISE_MOST_S 60.0
+#define LIVE_REGRET_S 20.0
 #define LIVE_GIVE_UP_S 60.0
 /// A site that hangs up this soon did not want the stream.
 #define LIVE_PROVEN_S 5.0
@@ -67,6 +80,7 @@ typedef struct
 	CVPixelBufferRef cover;
 	int encoder_bitrate;
 	int encoder_connection;
+	int skipped;
 	double sound_start;
 	int64_t sound_packets;
 	__strong NSMutableData *sound;
@@ -78,6 +92,8 @@ typedef struct
 	__strong NSMutableArray<LivePacket *> *packets;
 	__strong NSData *video_header;
 	bool wants_key;
+	/// Set after pictures were dropped, until the next whole one.
+	bool skipping;
 	int bitrate;
 	int connection;
 
@@ -158,7 +174,9 @@ static void live_mix_voice(Live *live, int16_t *samples, size_t frames)
 static void live_queue(Live *live, LivePacket *packet, int connection)
 {
 	pthread_mutex_lock(&live->lock);
-	if(connection == live->connection)
+	if(packet.key)
+		live->skipping = false;
+	if(connection == live->connection && !(packet.video && live->skipping))
 	{
 		[live->packets addObject:packet];
 		pthread_cond_signal(&live->changed);
@@ -290,8 +308,13 @@ static void live_picture(Live *live, CVPixelBufferRef frame, double time)
 	pthread_mutex_lock(&live->lock);
 	bool key = live->wants_key;
 	int bitrate = live->bitrate, connection = live->connection;
-	live->wants_key = false;
+	int every = bitrate < LIVE_SIXTH_BITRATE ? 6 : bitrate < LIVE_FOURTH_BITRATE ? 4 : bitrate < LIVE_HALF_BITRATE ? 2 : 1;
+	live->skipped = key || live->skipped + 1 >= every ? 0 : live->skipped + 1;
+	if(!live->skipped)
+		live->wants_key = false;
 	pthread_mutex_unlock(&live->lock);
+	if(live->skipped)
+		return;
 	// An encoder that sat idle would spend the bits it saved all at once.
 	if(live->encoder && connection != live->encoder_connection)
 	{
@@ -423,6 +446,26 @@ static void live_restart(Live *live)
 	pthread_mutex_unlock(&live->lock);
 }
 
+/// Drops the pictures that wait and keeps the sound. The next picture is a whole one.
+static void live_drop_pictures(Live *live)
+{
+	pthread_mutex_lock(&live->lock);
+	[live->packets filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(LivePacket *packet, NSDictionary *unused) { return !packet.video; }]];
+	live->skipping = true;
+	live->wants_key = true;
+	pthread_mutex_unlock(&live->lock);
+}
+
+static size_t live_waiting(Live *live)
+{
+	size_t size = 0;
+	pthread_mutex_lock(&live->lock);
+	for(LivePacket *packet in live->packets)
+		size += packet.data.length;
+	pthread_mutex_unlock(&live->lock);
+	return size;
+}
+
 static bool live_send_about(Rtmp *rtmp, const LiveRequest *request)
 {
 	NSDictionary *about = @{
@@ -436,19 +479,23 @@ static bool live_send_about(Rtmp *rtmp, const LiveRequest *request)
 		&& rtmp_send(rtmp, 4, RTMP_AUDIO, 0, rtmp->stream, [NSData dataWithBytes:sound length:sizeof(sound)]);
 }
 
-static void live_change_bitrate(Live *live, double by)
+/// Returns whether that is still less than was asked for.
+static bool live_aim(Live *live, double bitrate)
 {
 	pthread_mutex_lock(&live->lock);
-	live->bitrate = (int)MAX(LIVE_LEAST_BITRATE, MIN(live->request.bitrate, live->bitrate * by));
+	live->bitrate = (int)MAX(LIVE_LEAST_BITRATE, MIN(live->request.bitrate, bitrate));
+	bool less = live->bitrate < live->request.bitrate;
 	pthread_mutex_unlock(&live->lock);
+	return less;
 }
 
 /// Sends until the connection drops or the stream is no longer wanted.
 static void live_send(Live *live, Rtmp *rtmp)
 {
 	NSData *header = nil;
-	double base = 0, lowered = 0, calm = capture_now(), behind = 0;
-	bool slow = false;
+	double base = 0, lowered = 0, calm = capture_now(), behind = 0, since = calm, raised = 0, patience = LIVE_RAISE_AFTER_S;
+	size_t carried = 0;
+	bool slow = false, dropping = false;
 	if(!live_send_about(rtmp, &live->request))
 		return;
 	while(atomic_load(&live->wanted) && rtmp_listen(rtmp))
@@ -459,33 +506,41 @@ static void live_send(Live *live, Rtmp *rtmp)
 			double now = capture_now();
 			if(!packet || (!base && !packet.key) || (base && packet.time < base))
 				continue;
-			if(behind > LIVE_STUCK_S)
+			if(behind > LIVE_LOST_S)
 			{
 				live_restart(live);
-				live_change_bitrate(live, 0.5);
-				lowered = now;
 				continue;
+			}
+			if(behind <= LIVE_CALM_S)
+			{
+				since = now;
+				carried = 0;
 			}
 			if(behind > LIVE_SLOW_S && now - lowered > LIVE_LOWER_EVERY_S)
 			{
-				live_change_bitrate(live, 0.65);
+				double speed = carried * 8 / MAX(now - since, 0.1);
+				live_aim(live, speed * LIVE_SHARE - LIVE_SOUND_BITRATE);
+				if(raised && now - raised < LIVE_REGRET_S)
+					patience = MIN(patience * 2, LIVE_RAISE_MOST_S);
 				lowered = now;
 				if(!slow)
 					live->report(@"slow", nil);
 				slow = true;
+				dropping = live_waiting(live) * 8 > speed * LIVE_MOST_WAIT_S;
 			}
+			if(dropping || behind > LIVE_STUCK_S)
+				live_drop_pictures(live);
+			dropping = false;
 			if(behind > LIVE_CALM_S)
 				calm = now;
-			else if(slow && now - calm > LIVE_RAISE_AFTER_S)
+			else if(slow && now - calm > patience)
 			{
-				live_change_bitrate(live, 1.25);
-				calm = now;
-				pthread_mutex_lock(&live->lock);
-				slow = live->bitrate < live->request.bitrate;
-				pthread_mutex_unlock(&live->lock);
+				slow = live_aim(live, live->bitrate * LIVE_RAISE_BY);
+				calm = raised = now;
 				if(!slow)
 					live->report(@"good", nil);
 			}
+			carried += packet.data.length;
 			if(!base)
 				base = packet.time;
 			uint32_t time = (uint32_t)llround((packet.time - base) * 1000);

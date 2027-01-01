@@ -521,7 +521,7 @@ static bool rtmp_dial(Rtmp *rtmp, const char *host, const char *port)
 		RtmpSocket fd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
 		if(fd == RTMP_NO_SOCKET)
 			continue;
-		int on = 1, held = 128 << 10;
+		int on = 1, held = 256 << 10;
 #ifdef _WIN32
 		DWORD limit = RTMP_TIMEOUT_S * 1000;
 #else
