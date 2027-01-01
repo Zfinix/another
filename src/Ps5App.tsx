@@ -23,6 +23,7 @@ import { usePs5Feel } from "./hooks/usePs5Feel";
 import { usePs5Keys } from "./hooks/usePs5Keys";
 import { useTheme } from "./hooks/useTheme";
 import { useWindowDrag } from "./hooks/useWindowDrag";
+import { usePointerIdle } from "./hooks/usePointerIdle";
 
 type Phase = "connecting" | "away" | "waking" | "profile" | "starting" | "live" | "failed";
 
@@ -111,6 +112,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   const [liveSetup, setLiveSetup] = useState(false);
   const [livePanel, setLivePanel] = useState(false);
   const [liveSlow, setLiveSlow] = useState(false);
+  const [slowNotice, setSlowNotice] = useState(false);
   const [liveMic, setLiveMic] = useState(false);
   const [liveHidden, setLiveHidden] = useState(false);
   const [liveEnd, setLiveEnd] = useState<LiveEnd>("");
@@ -295,6 +297,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
   }, [mini, phase, changeMini]);
 
   const needsRoom = mapping || liveSetup || livePanel || leaving || passcode !== null;
+  const pointerIdle = usePointerIdle(phase === "live" && !needsRoom && !micMenu && !qualityMenu && !moreMenu && typing === null);
   useEffect(() => {
     if (mini && needsRoom) changeMini(false);
   }, [mini, needsRoom, changeMini]);
@@ -360,6 +363,15 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     setLivePanel(false);
     invoke("ps5_live_stop").catch(() => { });
   }, []);
+
+  useEffect(() => {
+    setSlowNotice(liveSlow);
+    if (!liveSlow) return;
+    const timer = setTimeout(() => setSlowNotice(false), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [liveSlow]);
+
+  const closeLivePanel = useCallback(() => setLivePanel(false), []);
 
   const hideScreen = (hidden: boolean) => {
     setLiveHidden(hidden);
@@ -577,7 +589,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
       : liveEnd ? { ...endMessage(liveEnd, liveOptions.site), run: () => { setLiveSetup(true); if (liveEnd !== "key") setLiveEnd(""); } }
       : live === "reconnecting" ? { title: `Reconnecting to ${site}`, detail: "Keep playing. Your game is not affected" }
       : streaming && liveHidden ? { title: "Viewers see Be right back", action: "Show game", primary: true, run: () => hideScreen(false) }
-      : streaming && liveSlow ? { title: "Your internet slowed down", detail: "Your stream is less sharp for now. Your game is not affected" }
+      : streaming && slowNotice ? { title: "Your internet slowed down", detail: "Your stream is less sharp for now. Your game is not affected" }
       : null;
 
   return (
@@ -633,11 +645,11 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
             </MenuPopup>
           </Menu.Root>
           <button type="button" className="icon-button" aria-label="Full screen" title={`Full screen (${shortcut("F")})`} onClick={toggleFullscreen}><Icon name="fullScreen" /></button>
-          <button type="button" className={streaming ? "button button--primary btn-red" : "button button--primary"} style={{ height: 28, padding: "0 12px", margin: "0 4px" }} disabled={phase !== "live"} aria-expanded={streaming ? livePanel : undefined} title={streaming ? `Your stream (${shortcut("L")})` : `Go live on YouTube or Twitch (${shortcut("L")})`} onClick={openLive}>{streaming ? <>Live <Clock since={liveSince} /></> : "Go live"}</button>
+          <button type="button" className={streaming ? "button button--primary btn-red" : "button button--primary"} style={{ height: 28, padding: "0 12px", margin: "0 4px" }} disabled={phase !== "live"} aria-expanded={streaming ? livePanel : undefined} data-live-toggle title={streaming ? `Your stream (${shortcut("L")})` : `Go live on YouTube or Twitch (${shortcut("L")})`} onClick={openLive}>{streaming ? <>Live <Clock since={liveSince} /></> : "Go live"}</button>
         </div>
       )}
 
-      <div className={`${isMac ? "native-video-frame " : ""}relative flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden`} style={{ borderRadius: bare ? 0 : 12, containerType: "size", background: isMac ? undefined : "#000" }}>
+      <div className={`${isMac ? "native-video-frame " : ""}relative flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden`} style={{ borderRadius: bare ? 0 : 12, containerType: "size", background: isMac ? undefined : "#000", cursor: pointerIdle ? "none" : undefined }}>
         <canvas ref={canvasRef} width={size.width} height={size.height} className={`${isMac ? "native-video-hole ps5 " : ""}block shrink-0`} style={{ width: `min(100cqw, calc(100cqh * ${size.width / size.height}))`, aspectRatio: `${size.width} / ${size.height}` }} />
 
         {mini && (
@@ -671,8 +683,8 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
               )}
               {phase === "failed" && (
                 <div className="flex gap-2">
-                  <button type="button" className="button button--secondary" onClick={() => getCurrentWindow().close()}>Close</button>
                   <button type="button" className="button button--primary" onClick={connect}>Connect again</button>
+                  <button type="button" className="button button--secondary" onClick={() => getCurrentWindow().close()}>Close</button>
                 </div>
               )}
             </div>
@@ -694,7 +706,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
           </div>
         )}
         {streaming && livePanel && (
-          <LivePanel options={liveOptions} connection={live === "reconnecting" ? "reconnecting" : liveSlow ? "connection is slow" : "connection is good"} mic={liveMic} hidden={liveHidden} onMic={(on) => { setLiveMic(on); invoke("ps5_live_mic", { on }).catch(() => { }); }} onHide={hideScreen} onEnd={endLive} />
+          <LivePanel options={liveOptions} connection={live === "reconnecting" ? "reconnecting" : liveSlow ? "connection is slow" : "connection is good"} mic={liveMic} hidden={liveHidden} onMic={(on) => { setLiveMic(on); invoke("ps5_live_mic", { on }).catch(() => { }); }} onHide={hideScreen} onClose={closeLivePanel} onEnd={endLive} />
         )}
         {liveToast && typing === null && (
           <div className="absolute inset-x-0 flex justify-center pointer-events-none px-6" style={{ bottom: 24 }}>
@@ -728,7 +740,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
         )}
       </div>
       <GoLiveDialog open={liveSetup} options={liveOptions} connecting={live === "connecting"} badKey={liveEnd === "key"} problem={liveEnd ? endMessage(liveEnd, liveOptions.site) : null} onChange={changeLive} onStart={startLive} onClose={() => { setLiveSetup(false); if (live === "connecting") endLive(); }} />
-      <ConfirmDialog open={leaving && streaming} title="End your stream?" detail={`You are live on ${site}. Closing this window ends it.`} action="End stream" cancel="Keep playing" onConfirm={() => { getCurrentWindow().destroy(); }} onCancel={() => setLeaving(false)} />
+      <ConfirmDialog open={leaving && streaming} title="End your stream?" detail={`You are live on ${site}. Closing this window ends it.`} action="End stream" cancel="Keep playing" onConfirm={() => { getCurrentWindow().destroy(); }} onCancel={() => { setLeaving(false); invoke("cancel_quit").catch(() => { }); }} />
       <ControllerDialog open={mapping} onClose={() => setMapping(false)} />
     </div>
   );

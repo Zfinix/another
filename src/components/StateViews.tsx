@@ -96,8 +96,8 @@ export function DisconnectedState({ name, brand, reason, onBack, onReconnect }: 
       <DeviceTile maker={brand} size="lg" off />
       <Heading title={`${name} disconnected`} meta={reason} />
       <div className="flex gap-2">
-        <button type="button" className="button button--secondary" onClick={onBack}>Back to devices</button>
         <button type="button" className="button button--primary" onClick={onReconnect}>Reconnect</button>
+        <button type="button" className="button button--secondary" onClick={onBack}>Back to devices</button>
       </div>
     </Panel>
   );
@@ -109,8 +109,8 @@ export function FailedState({ name, brand, reason, onClose, onRetry }: { name: s
       <DeviceTile maker={brand} size="lg" off />
       <Heading title={`Could not mirror ${name}`} meta={reason} />
       <div className="flex gap-2">
-        <button type="button" className="button button--secondary" onClick={onClose}>Close</button>
         <button type="button" className="button button--primary" onClick={onRetry}>Try again</button>
+        <button type="button" className="button button--secondary" onClick={onClose}>Close</button>
       </div>
     </Panel>
   );
