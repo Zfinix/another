@@ -24,7 +24,7 @@ import { usePs5Keys } from "./hooks/usePs5Keys";
 import { useTheme } from "./hooks/useTheme";
 import { useWindowDrag } from "./hooks/useWindowDrag";
 
-type Phase = "connecting" | "away" | "waking" | "starting" | "live" | "failed";
+type Phase = "connecting" | "away" | "waking" | "profile" | "starting" | "live" | "failed";
 
 interface Stats {
   fps: number;
@@ -53,6 +53,7 @@ const PHASE_LABEL: Record<Exclude<Phase, "live" | "failed">, string> = {
   connecting: "Connecting",
   away: "Reaching your PS5 over the internet",
   waking: "Waking the PS5",
+  profile: "Choose your profile on the PS5",
   starting: "Starting the stream",
 };
 const BOUNDS_SAVE_MS = 400;
@@ -180,6 +181,7 @@ export default function Ps5App({ identity, id }: { identity: MirrorIdentity; id:
     const onEvent = new Channel<Ps5Event>();
     onEvent.onmessage = (message) => latest(() => {
       if (message.event === "waking" || message.event === "away") setPhase(message.event);
+      else if (message.event === "login_refused") setPhase("profile");
       else if (message.event === "connected") {
         setPasscode(null);
         setPhase((now) => (now === "live" ? now : "starting"));

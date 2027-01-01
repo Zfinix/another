@@ -1,3 +1,23 @@
+diff --git a/lib/include/chiaki/session.h b/lib/include/chiaki/session.h
+index e90ecea..f4ed40f 100644
+--- a/lib/include/chiaki/session.h
++++ b/lib/include/chiaki/session.h
+@@ -156,6 +156,7 @@ typedef struct chiaki_video_fec_failure_event_t
+ typedef enum {
+ 	CHIAKI_EVENT_CONNECTED,
+ 	CHIAKI_EVENT_LOGIN_PIN_REQUEST,
++	CHIAKI_EVENT_LOGIN_REFUSED,
+ 	CHIAKI_EVENT_HOLEPUNCH,
+ 	CHIAKI_EVENT_REGIST,
+ 	CHIAKI_EVENT_NICKNAME_RECEIVED,
+@@ -262,6 +263,7 @@ typedef struct chiaki_session_t
+ 	bool ctrl_failed;
+ 	bool ctrl_session_id_received;
+ 	bool ctrl_login_pin_requested;
++	bool ctrl_login_refused;
+ 	bool ctrl_first_heartbeat_received;
+ 	bool login_pin_entered;
+ 	bool psn_regist_succeeded;
 diff --git a/lib/include/chiaki/takion.h b/lib/include/chiaki/takion.h
 index b8e4415..6be936e 100644
 --- a/lib/include/chiaki/takion.h
@@ -15,6 +35,26 @@ index b8e4415..6be936e 100644
  	ChiakiGKCrypt *gkcrypt_local; // if NULL (default), no gmac is calculated and nothing is encrypted
  	uint64_t key_pos_local;
  	ChiakiMutex gkcrypt_local_mutex;
+diff --git a/lib/src/ctrl.c b/lib/src/ctrl.c
+index 7b1ce49..645456c 100644
+--- a/lib/src/ctrl.c
++++ b/lib/src/ctrl.c
+@@ -1077,6 +1077,7 @@ static void ctrl_message_received_login(ChiakiCtrl *ctrl, uint8_t *payload, size
+ 		case CTRL_LOGIN_STATE_SUCCESS:
+ 			CHIAKI_LOGI(ctrl->session->log, "Ctrl received Login message: success");
+ 			ctrl->login_pin_requested = false;
++			ctrl->session->ctrl_login_refused = false;
+ 			break;
+ 		case CTRL_LOGIN_STATE_PIN_INCORRECT:
+ 			CHIAKI_LOGI(ctrl->session->log, "Ctrl received Login message: PIN incorrect");
+@@ -1094,6 +1095,7 @@ static void ctrl_message_received_login(ChiakiCtrl *ctrl, uint8_t *payload, size
+ 			break;
+ 		default:
+ 			CHIAKI_LOGI(ctrl->session->log, "Ctrl received Login message with state: %#x", state);
++			ctrl->session->ctrl_login_refused = true;
+ 			break;
+ 	}
+ }
 diff --git a/lib/src/gkcrypt.c b/lib/src/gkcrypt.c
 index 409a7aa..136513e 100644
 --- a/lib/src/gkcrypt.c
@@ -64,6 +104,31 @@ index b78957d..560d4c4 100644
  	assert(err == CHIAKI_ERR_SUCCESS);
  	err = chiaki_thread_join(&send_buffer->thread, NULL);
  	assert(err == CHIAKI_ERR_SUCCESS);
+diff --git a/lib/src/session.c b/lib/src/session.c
+index 41c6bbf..1a10f14 100644
+--- a/lib/src/session.c
++++ b/lib/src/session.c
+@@ -200,6 +200,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, Chiaki
+ 	session->should_stop = false;
+ 	session->ctrl_session_id_received = false;
+ 	session->ctrl_login_pin_requested = false;
++	session->ctrl_login_refused = false;
+ 	session->login_pin_entered = false;
+ 	session->psn_regist_succeeded = false;
+ 	session->stream_connection_switch_received = false;
+@@ -598,6 +599,12 @@ static void *session_thread_func(void *arg)
+ 	if(!session->ctrl_session_id_received)
+ 	{
+ 		CHIAKI_LOGE(session->log, "Ctrl did not receive session id");
++		if(session->ctrl_login_refused)
++		{
++			ChiakiEvent event = { 0 };
++			event.type = CHIAKI_EVENT_LOGIN_REFUSED;
++			chiaki_session_send_event(session, &event);
++		}
+ 		chiaki_mutex_unlock(&session->state_mutex);
+ 		err = ctrl_message_set_fallback_session_id(&session->ctrl);
+ 		chiaki_mutex_lock(&session->state_mutex);
 diff --git a/lib/src/takion.c b/lib/src/takion.c
 index 9916009..427720b 100644
 --- a/lib/src/takion.c

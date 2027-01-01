@@ -811,6 +811,7 @@ static void report_controller(void)
 
 #define WAKE_TIMEOUT_S 45
 #define CONNECT_ATTEMPTS 8
+#define LOGIN_ATTEMPTS 5
 #define CONNECT_RETRY_MS 2000
 #define STUCK_FRAMES 8
 #define REFRESH_INTERVAL_MS 500
@@ -823,6 +824,8 @@ static ChiakiHolepunchSession away_session;
 static ChiakiQuitReason quit_reason;
 /// Set once the console starts the stream or asks for a passcode, after which a failure is not a slow wake.
 static atomic_bool got_through;
+/// Set when the console let us in but did not sign the player in.
+static atomic_bool login_refused;
 
 static void on_haptics(uint8_t *data, size_t size, void *user)
 {
@@ -849,6 +852,10 @@ static void on_event(ChiakiEvent *event, void *user)
 			emit(new_event("connected"));
 			break;
 		}
+		case CHIAKI_EVENT_LOGIN_REFUSED:
+			atomic_store(&login_refused, true);
+			emit(new_event("login_refused"));
+			break;
 		case CHIAKI_EVENT_LOGIN_PIN_REQUEST:
 		{
 			atomic_store(&got_through, true);
@@ -1518,6 +1525,8 @@ static void set_away_session(ChiakiHolepunchSession value)
 
 static const char *quit_message(ChiakiQuitReason reason)
 {
+	if(atomic_load(&login_refused) && !atomic_load(&got_through))
+		return "The PS5 did not sign you in. Choose your profile on the TV, or restart the PS5";
 	switch(reason)
 	{
 		case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_IN_USE:
@@ -1526,8 +1535,16 @@ static const char *quit_message(ChiakiQuitReason reason)
 			return "The PS5 refused the connection. Check Remote Play is on";
 		case CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_SHUTDOWN:
 			return "The PS5 was turned off";
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_CRASH:
+			return "Remote Play stopped working on your PS5. Try again, or restart the PS5";
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_VERSION_MISMATCH:
+			return "This PS5's system software does not work with Another yet";
+		case CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_DISCONNECTED:
+			return "The PS5 ended the connection";
+		case CHIAKI_QUIT_REASON_PSN_REGIST_FAILED:
+			return "Could not link this PS5 through PlayStation. Try again";
 		default:
-			return chiaki_quit_reason_string(reason);
+			return atomic_load(&got_through) ? "The connection to your PS5 was lost" : "Could not connect to your PS5. Try again";
 	}
 }
 
@@ -1622,6 +1639,7 @@ static void run_stream(json_object *request)
 			SDL_Delay(CONNECT_RETRY_MS);
 		quit_reason = CHIAKI_QUIT_REASON_NONE;
 		atomic_store(&got_through, false);
+		atomic_store(&login_refused, false);
 		atomic_store(&last_frame, -1);
 		if(away && !(info.holepunch_session = chiaki_holepunch_session_init(text_of(away, "token"), &chiaki_logger)))
 			break;
@@ -1669,6 +1687,8 @@ static void run_stream(json_object *request)
 			return;
 		}
 		if(!started || !worth_another_try(quit_reason, away != NULL))
+			break;
+		if(atomic_load(&login_refused) && attempt + 1 >= LOGIN_ATTEMPTS)
 			break;
 	}
 	emit_quit(quit_message(quit_reason));

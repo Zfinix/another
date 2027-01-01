@@ -57,6 +57,7 @@ export type Ps5Event =
   | { event: "live"; state: "connecting" | "on" | "slow" | "good" | "reconnecting" | "off"; reason: LiveEnd }
   | { event: "live_mic"; on: boolean; error?: string }
   | { event: "login_pin"; incorrect: boolean }
+  | { event: "login_refused" }
   | { event: "quit"; reason: string };
 
 export const STATE_LABEL: Record<Console["state"], string> = {
